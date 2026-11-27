@@ -1,36 +1,109 @@
 # Browser CLI
 
-This fork pairs with the `browser` commands in the zotero-mcp fork.
-Build with `./build.sh -d`, load `build/manifestv3` as an unpacked extension in Chrome or Edge (or `build/firefox/manifest.json` in Firefox), and complete the first-use prompt.
-Start Zotero desktop before saving.
+This fork adds an opt-in local bridge that lets the `zotero-browser` command invoke the Connector's toolbar save in an open browser tab.
+The browser runs its translators and attachment download code with its own session, cookies, proxy handling and access prompts, and the command receives a save receipt.
+The command does not copy browser credentials or independently download the publisher PDF.
+The extension changes live in this repository's sources, and the command, its broker and the agent skill live in [`agent/`](../agent/README.md).
+Agents follow the [zotero-browser skill](../agent/skills/zotero-browser/SKILL.md), which covers duplicate checks, retries and verification around these commands.
 
-1. Run `zotero-cli browser serve` in a terminal on the browser's localhost network.
+## Setup
+
+Build the extension with `./build.sh -d` after the steps in the [build instructions](../README.md#building).
+Load `build/manifestv3` as an unpacked extension in Chrome or Edge, or `build/firefox/manifest.json` in Firefox, and complete the first-use prompt.
+Ordinary released Connectors do not implement this protocol.
+
+Install the command from this checkout with Python 3.10 or later; it has no third-party dependencies:
+
+```sh
+uv tool install ./agent
+```
+
+To run this checkout without installing it, use `uv run --project agent zotero-browser` or `PYTHONPATH=agent/src python3 -m zotero_browser` in place of `zotero-browser` below.
+The extension and the command share the bridge protocol, so update and reload them together.
+
+1. Start Zotero desktop and select the library or collection to save into.
+1. Load the development Connector in Chrome, Edge or Firefox and complete its first-use prompt.
+1. Run `zotero-browser serve` in a separate terminal.
+   It listens only on `127.0.0.1:23120` and creates `~/.config/zotero-browser/bridge.token` if absent.
 1. Open Connector preferences → Advanced → Browser CLI.
-1. Enter port `23120` and the contents of the token file shown by the CLI, enable Browser CLI, and click Apply.
-1. Open a publication tab and use `zotero-cli --json browser tabs` to get its ID.
-1. Use `zotero-cli --json browser targets` to inspect the selected Zotero target.
-1. Run `zotero-cli --json browser save --tab-id TAB_ID --target TARGET_ID`.
+   Enter the port and the contents of the token file, enable Browser CLI, and click Apply.
+1. Open the publication in the paired browser and run the commands below.
 
-The optional target argument guards the current Zotero selection; select the destination in Zotero first.
-It accepts the returned Connector tree ID, not a Zotero web API group ID.
-The CLI requires a confirmed stored PDF by default; `--allow-no-pdf` permits metadata-only saves.
-The browser may display a login, item selector or Connector permission dialog while the CLI waits.
+```sh
+zotero-browser --json status
+zotero-browser --json tabs
+zotero-browser --json targets
+zotero-browser --json save --url https://doi.org/10.1063/1.4982698 --target L4
+zotero-browser --json inspect --tab-id 42
+zotero-browser --json save --tab-id 42 --target L4
+```
+
+Use the tab ID and target ID returned by the commands; `42` and `L4` are examples.
+`--target` is a guard: it requires that target to be selected in Zotero before starting the save.
+It does not silently change Zotero's destination.
+Omitting it uses the currently selected target, like clicking the toolbar button.
+Connector `L`/`C` IDs are desktop tree IDs, not web API group IDs or item keys.
+Group saves use the same selected-target path as manual saves; no personal-library search is used to infer success.
+
+The broker must be reachable as the same localhost port from both the browser and CLI.
+For Windows browsers with WSL, verify `zotero-browser status` first; if localhost forwarding is unavailable, run the broker and CLI on Windows.
+Do not expose the broker on a LAN interface.
+A second browser/profile uses a separate port and token file via `--port` and `--token-file` on each command.
+
+## Login and publisher checks
+
+The paired browser must already be running; `--url` opens the tab for you but does not launch the browser process.
+`zotero-browser open URL` opens a page without saving, and `zotero-browser inspect --tab-id ID` reports its current title, detection state and available translators.
+The Connector waits up to 30 seconds for page detection.
+Common challenge-page titles produce `state: needs_user_action`; a loading timeout produces `state: loading`.
+These are observations based on page state, not a diagnosis of subscription rights or the challenge provider.
+No item is created in these pre-save states.
+
+If a CAPTCHA is visibly in progress or reported as active, defer that tab instead of starting or resubmitting a save.
+A helper beginning verification, an enabled save button, a detected translator or `inspect` reporting `ready` is insufficient to establish clearance: title-based detection can miss a challenge that retains the publication title.
+Confirm that verification has finished from the page or the user, then inspect and resume the same tab.
+Complete any login or human-verification prompt in the paired browser, then retry `zotero-browser save --tab-id ID` on that same tab.
+The tool does not solve CAPTCHAs and does not import another browser profile's login session.
+A publisher can also challenge a PDF request after metadata is created; those results may contain a partial save receipt and require inspecting the Connector's visible prompt.
+Do not treat a fresh profile's failure as proof that your ordinary authenticated browser cannot download the paper.
+
+## Transport scope
 
 This transport is disabled until paired.
-It polls an authenticated loopback broker and only supports opening or inspecting publication tabs, listing tabs and targets, and invoking save.
+It polls an authenticated loopback broker and only supports opening, inspecting and focusing publication tabs, listing tabs and targets, and invoking save.
 It neither exports cookies nor accepts arbitrary JavaScript commands.
-`browser save --url URL` opens the publication without requiring the user to create a tab.
-`browser open URL` and `browser inspect --tab-id ID` support inspecting access or login before saving.
-The Connector waits up to 30 seconds for detection or a transient challenge to clear.
-A remaining common challenge-page title stops the save with `needs_user_action`; a detection timeout returns `loading`.
 After the final Zotero target lookup, the Connector rechecks the current tab and detection state before invoking save.
 A challenge or loading state appearing during that lookup preserves the tab and starts no save.
-Challenge detection uses page-title heuristics; a CAPTCHA that retains an ordinary publication title can still go undetected.
-Resolve a login or CAPTCHA in the paired browser, then save the same tab ID.
-This does not automatically solve CAPTCHAs or reuse another browser profile's authentication.
 Tab listings omit URL query strings and fragments.
 Use a different port and token for each browser profile.
 Safari is not supported by this transport.
+
+## Results and retries
+
+A save waits for the Connector's translator and attachment-saving operations.
+By default it fails if a stored PDF was not confirmed for each returned item.
+Use `--allow-no-pdf` when a metadata-only or webpage save is intentional.
+Metadata can already have been created when PDF acquisition fails; failures retain the save receipt under `data` in JSON output.
+
+Receipts include the save `sessionID`, selected target/library, translated item titles and attachment completion states.
+`connectorItemID` and `connectorAttachmentID` are session-local IDs, **not Zotero item keys**.
+A stored PDF receipt confirms the Connector's storage operation, not that the file is the complete publisher version.
+Use the existing library tools to inspect the resulting item and read the correct full-text attachment, especially when supplementary PDFs are present.
+
+`zotero-browser save` preserves toolbar behavior: repeating a save in the same page session reopens its result, while a reload or another tab may create another item.
+Check the library for duplicates before a new save.
+
+On timeout the CLI reports a job ID and leaves that job running:
+
+```sh
+zotero-browser --json result JOB_ID --timeout 180
+```
+
+Do not submit another save to recover a lost response.
+The broker claims jobs once; a disconnected or restarted extension does not replay an uncertain click.
+Results are retained in memory until the broker exits (up to 1000 jobs).
+Inspect Zotero before restarting or retrying an unresolved save.
+Disable Browser CLI in Connector preferences and stop the broker when finished.
 
 ## Save receipts
 
@@ -43,34 +116,12 @@ The receipt carries a session ID and session-local item/attachment IDs, titles, 
 These IDs are not database item keys, and a receipt does not certify the publisher version or completeness of a PDF.
 A failure can occur after metadata was saved; inspect that result before retrying.
 
-After a timeout, use `zotero-cli --json browser result JOB_ID` to retrieve the original result.
 Claimed jobs are not replayed after a lost response or worker restart.
 The extension retains a pending receipt until acknowledged; the broker retains results only for its process lifetime.
 
-## Protocol and tests
-
-Protocol version 1 uses bearer-authenticated JSON over `127.0.0.1`.
-The CLI submits `/jobs`, the extension claims work through `/poll` and acknowledges `/jobs/ID`.
-One broker pairs to one extension profile and serializes jobs.
-The extension setting `browserBridge` is stored in local extension storage with `enabled`, `port`, `token` and a stable `client` ID.
-Do not put pairing tokens in diagnostics.
-
-Run the lightweight contract tests with `node --test test/browserBridge.unit.cjs`.
-The normal build and existing browser suite remain available through the repository's build and test commands.
-
-For the full browser transport test, build first and supply a Python environment that can run the matching CLI checkout:
-
-```sh
-ZOTERO_MCP_CHECKOUT=/path/to/zotero-mcp PYTHON=/path/to/python node test/browserBridge.integration.mjs
-```
-
-This starts an isolated Chromium profile, a cookie-protected fixture publisher, a mock Zotero endpoint and the actual CLI broker.
-It runs the real translator and attachment pipeline, checks the uploaded bytes and repeat-save behavior, and verifies a PDF failure after metadata creation.
-It does not write to your Zotero library.
-
 ## Background tabs and responsibility boundaries
 
-`browser open URL --background` and `browser save --url URL --background` create an inactive tab without focusing its window.
+`zotero-browser open URL --background` and `zotero-browser save --url URL --background` create an inactive tab without focusing its window.
 Without the flag, URL commands retain foreground behavior.
 This uses a running browser with its existing session; it is not headless execution and does not launch a browser process.
 
@@ -82,7 +133,7 @@ Results expose `tab.createdByRequest`, and when cleanup is requested, `tab.close
 A cleanup failure does not invalidate a successful save; do not repeat the save to retry cleanup.
 Closing a tab follows storage confirmation, not independent verification of the paper's identity or completeness.
 
-Use `browser focus --tab-id ID` explicitly when a retained tab needs user interaction, then resume saving with `--tab-id ID`.
+Use `zotero-browser focus --tab-id ID` explicitly when a retained tab needs user interaction, then resume saving with `--tab-id ID`.
 The Connector does not automatically focus failed tabs, solve CAPTCHAs, or control third-party challenge extensions.
 Such extensions are optional browser-environment components; page readiness determines whether saving proceeds.
 
@@ -91,17 +142,17 @@ The caller owns duplicate checks, paper verification, retry limits and deciding 
 A future headless launcher would own browser processes and profiles separately.
 
 ```sh
-zotero-cli --json browser save --url https://doi.org/10.1002/pola.11083 --target L4 --background --close-on-success
-zotero-cli --json browser focus --tab-id 42
-zotero-cli --json browser save --tab-id 42 --target L4
+zotero-browser --json save --url https://doi.org/10.1002/pola.11083 --target L4 --background --close-on-success
+zotero-browser --json focus --tab-id 42
+zotero-browser --json save --tab-id 42 --target L4
 ```
 
 Use the actual target and tab IDs returned in your environment.
-Update both forks together to use these options; older Connectors may ignore unsupported request fields.
+Update the Connector and zotero-browser together to use these options; older Connectors may ignore unsupported request fields.
 
 ## Batch acquisition
 
-Run `browser batch URL1 URL2 ... --target TARGET_ID` for new publications after checking the intended library for duplicates.
+Run `zotero-browser batch URL1 URL2 ... --target TARGET_ID` for new publications after checking the intended library for duplicates.
 The caller must omit existing items with missing PDFs when its policy is to report them; the batch command does not query the library or repair existing items.
 The command saves sequentially in background tabs, with a default two-second interval between papers (`--interval`, 0.5–60 seconds).
 Confirmed saves close eligible request-created tabs using the same conservative cleanup rules as `save`.
@@ -114,19 +165,19 @@ User-touched successful tabs remain open; the caller must not close them to forc
 
 The JSON envelope's `data` contains `completed`, `deferred`, `failed`, `unattempted` and `stopped`.
 Any incomplete batch returns `ok: false` and exit code 1 while preserving all outcomes.
-A timeout or unknown save outcome stops new submissions and retains the original job ID for `browser result`.
+A timeout or unknown save outcome stops new submissions and retains the original job ID for `zotero-browser result`.
 A shared setup or destination failure also stops the pass rather than repeating it for every paper.
 An unexpected prompt inside an already-running translator/download may therefore stop a batch: this is not cancellation or a guarantee of fully unattended execution.
 The broker serializes commands, so a still-running save also queues `focus`/`inspect`; ask the user to visit that tab directly while recovering the original result.
 
 Do not combine a second independent batch with an unresolved first batch on the same broker.
-Upgrade both forks together for batch preflight deferral.
+Update the Connector and zotero-browser together for batch preflight deferral.
 
-### Explicit save destination
+## Explicit save destination
 
-`browser save --url URL --destination TARGET_ID` and `browser batch URL1 URL2 --destination TARGET_ID`
+`zotero-browser save --url URL --destination TARGET_ID` and `zotero-browser batch URL1 URL2 --destination TARGET_ID`
 use the Connector popup's native `updateSession` operation after saving and attachment processing finish.
-Discover `L`/`C` desktop IDs with `browser targets`; these are not web API library IDs.
+Discover `L`/`C` desktop IDs with `zotero-browser targets`; these are not web API library IDs.
 The initial selected library must also allow file saving: the item is initially created there,
 then the same save session is moved to the requested library or collection, including its attachments.
 Zotero's visible selection changes. This is not an atomic save directly to the destination.
@@ -134,7 +185,7 @@ Zotero's visible selection changes. This is not an atomic save directly to the d
 its first paper, since the operation changes selection itself. Without `--destination`, it guards every paper.
 A batch requires at least one of these options.
 
-Upgrade the CLI/runtime, running broker and Connector together, then reload the extension.
+Update zotero-browser, restart its broker and update the Connector together, then reload the extension.
 The CLI checks destination support before submitting a save. A confirmed result contains
 `destinationApplied: true` and `target` matching the requested destination.
 Movement failure/uncertainty preserves the session receipt and tab and stops the batch; inspect Zotero before retrying.
@@ -146,12 +197,42 @@ The move uses native session identifiers, not a library search followed by a sep
 
 ## Timing controls
 
-- `browser batch --interval SECONDS` controls the gap after one paper's result and before the next submission. Default: 2 seconds; range: 0.5–60. It does not control page loading or translator detection. Individual `save` calls have no batch gap; callers pacing separate saves own their interval.
-- `browser save|batch --ready-timeout SECONDS` controls page readiness polling. Default: 30 seconds; range: 0.5–120. A PDF save waits for an actual translator or PDF even after an empty detection callback. It proceeds immediately when ready. `open` and `save --allow-no-pdf` do not require a publication translator.
-- `--timeout SECONDS` controls the CLI's wait for each job (default: 120). Choose a value larger than the readiness budget with enough time for PDF downloads. A client timeout does not cancel a running save; recover its job with `browser result`.
+- `zotero-browser batch --interval SECONDS` controls the gap after one paper's result and before the next submission. Default: 2 seconds; range: 0.5–60. It does not control page loading or translator detection. Individual `save` calls have no batch gap; callers pacing separate saves own their interval.
+- `zotero-browser save|batch --ready-timeout SECONDS` controls page readiness polling. Default: 30 seconds; range: 0.5–120. A PDF save waits for an actual translator or PDF even after an empty detection callback. It proceeds immediately when ready. `open` and `save --allow-no-pdf` do not require a publication translator.
+- `--timeout SECONDS` controls the CLI's wait for each job (default: 120). Choose a value larger than the readiness budget with enough time for PDF downloads. A client timeout does not cancel a running save; recover its job with `zotero-browser result`.
 
-For example: `zotero-cli --json browser batch URL1 URL2 --destination TARGET_ID --interval 5 --ready-timeout 60 --timeout 180`.
-These are per-invocation options, not persistent profile settings. Update both forks and reload the Connector for readiness waiting.
+For example: `zotero-browser --json batch URL1 URL2 --destination TARGET_ID --interval 5 --ready-timeout 60 --timeout 180`.
+These are per-invocation options, not persistent profile settings. Update the Connector and zotero-browser, then reload the Connector, for readiness waiting.
 If detection expires with no translator, the result is `state: loading`, `waitingFor: translator`, and no write starts.
 This may indicate slow detection or an unsupported page; it is not proof of a CAPTCHA or a need for human intervention.
 After the automatic pass, inspect retained tabs and resume the same tab once only if a concrete condition has changed, such as a newly detected translator.
+
+## Protocol and tests
+
+Protocol version 1 uses bearer-authenticated JSON over `127.0.0.1`.
+The CLI submits `/jobs`, the extension claims work through `/poll` and acknowledges `/jobs/ID`.
+One broker pairs to one extension profile and serializes jobs.
+The extension setting `browserBridge` is stored in local extension storage with `enabled`, `port`, `token` and a stable `client` ID.
+Do not put pairing tokens in diagnostics.
+
+Run the lightweight contract tests with `node --test test/browserBridge.unit.cjs`.
+The normal build and existing browser suite remain available through the repository's build and test commands.
+
+The broker and command tests run without a browser or a user's Zotero library:
+
+```sh
+PYTHONPATH=agent/src python3 -m unittest discover -s agent/tests
+```
+
+They exercise real loopback HTTP authentication, group-target request forwarding, single dispatch, result recovery, token-file creation and batch pacing.
+When a command, option or result field changes, update this document and the [zotero-browser skill](../agent/skills/zotero-browser/SKILL.md) in the same change.
+
+For the full browser transport test, build first; `PYTHON` selects the interpreter that runs the broker from `agent/src`:
+
+```sh
+PYTHON=/path/to/python3 node test/browserBridge.integration.mjs
+```
+
+This starts an isolated Chromium profile, a cookie-protected fixture publisher, a mock Zotero endpoint and the actual broker.
+It runs the real translator and attachment pipeline, checks the uploaded bytes and repeat-save behavior, and verifies a PDF failure after metadata creation.
+It does not write to your Zotero library.

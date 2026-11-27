@@ -4,8 +4,8 @@
 
 ## Browser CLI saving
 
-This fork adds an opt-in local bridge for `zotero-cli browser`.
-A paired CLI can invoke the same toolbar save action in an open tab and receive attachment completion results.
+This fork adds an opt-in local bridge and its command, `zotero-browser`, kept in [`agent/`](agent/README.md).
+A paired command can invoke the same toolbar save action in an open tab and receive attachment completion results.
 See [Browser CLI setup and protocol](docs/browser-cli.md).
 The integration was developed with AI assistance; maintainers remain responsible for its behavior and review.
 

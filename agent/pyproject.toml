@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "zotero-browser"
+dynamic = ["version"]
+description = "Save through a paired browser Zotero Connector from the command line"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+zotero-browser = "zotero_browser.cli:main"
+
+[tool.hatch.version]
+path = "src/zotero_browser/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/zotero_browser"]

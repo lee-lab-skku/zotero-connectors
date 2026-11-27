@@ -8,14 +8,14 @@ import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
 const repo=path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const py=process.env.PYTHON || 'python';
-const mcp=process.env.ZOTERO_MCP_CHECKOUT;
-if (!mcp) throw new Error('Set ZOTERO_MCP_CHECKOUT to the matching CLI fork');
+// The broker and CLI live in this repository's agent package.
+const agentSrc=path.join(repo,'agent','src');
 const temp=await fs.mkdtemp(path.join(os.tmpdir(),'zotero-bridge-test-'));
 const tokenFile=path.join(temp,'bridge.token');
 const token='integration-only-token-not-a-real-credential-123456';
 await fs.writeFile(tokenFile, token, {mode:0o600});
 let port=0;
-const broker=spawn(py,['-m','zotero_mcp.cli_standalone','browser','serve','--port',String(port),'--token-file',tokenFile],{cwd:mcp,env:{...process.env,PYTHONPATH:mcp+'/src'},stdio:['ignore','ignore','pipe']});
+const broker=spawn(py,['-m','zotero_browser','serve','--port',String(port),'--token-file',tokenFile],{cwd:repo,env:{...process.env,PYTHONPATH:agentSrc},stdio:['ignore','ignore','pipe']});
 await new Promise((resolve,reject)=>{
  broker.stderr.on('data',d=>{const match=/listening on 127\.0\.0\.1:(\d+)/.exec(String(d));if(match){port=Number(match[1]);resolve();}});
  broker.on('exit',code=>reject(new Error(`Broker exited before startup: ${code}`)));
@@ -62,7 +62,7 @@ const fake=http.createServer(async(req,res)=>{
 await new Promise(resolve=>fake.listen(0,'127.0.0.1',resolve));base=`http://127.0.0.1:${fake.address().port}`;
 const browser=await puppeteer.launch({headless:true,pipe:true,enableExtensions:[repo+'/build/manifestv3']});
 async function cli(args){return new Promise((resolve,reject)=>{
- const p=spawn(py,['-m','zotero_mcp.cli_standalone','--json','browser',...args,'--port',String(port),'--token-file',tokenFile],{cwd:mcp,env:{...process.env,PYTHONPATH:mcp+'/src'},stdio:['ignore','pipe','pipe']});
+ const p=spawn(py,['-m','zotero_browser','--json',...args,'--port',String(port),'--token-file',tokenFile],{cwd:repo,env:{...process.env,PYTHONPATH:agentSrc},stdio:['ignore','pipe','pipe']});
  let out='',err='';p.stdout.on('data',d=>out+=d);p.stderr.on('data',d=>err+=d);p.on('exit',code=>{try{resolve({code,...JSON.parse(out)});}catch{reject(Error(out+err));}});
 });}
 try{

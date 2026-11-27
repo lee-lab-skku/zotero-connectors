@@ -1,0 +1,178 @@
+"""Command line for the paired Connector's Browser CLI bridge.
+
+Every JSON response is one object on stdout with ``ok``, ``command`` and
+``schema``; successes carry ``data`` and failures carry ``error``. A failed
+save keeps its partial receipt under ``data`` as well, because metadata may
+already exist in Zotero.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from zotero_browser.bridge import (
+    DEFAULT_PORT,
+    BridgeClient,
+    BridgeError,
+    make_server,
+    read_token,
+    save_batch,
+)
+
+COMMAND = "browser"
+SCHEMA_VERSION = 1
+DEFAULT_TOKEN_FILE = "~/.config/zotero-browser/bridge.token"
+ACTIONS = ("serve", "status", "tabs", "targets", "open", "inspect", "focus", "save", "batch", "result")
+
+
+def envelope(data=None, *, ok=True, error=None, code=None):
+    out = {"ok": ok, "command": COMMAND, "schema": SCHEMA_VERSION}
+    if ok:
+        out["data"] = data if data is not None else {}
+    else:
+        out["error"] = {"message": error or "unknown error", "code": code or "error"}
+    return out
+
+
+def _emit(payload):
+    print(json.dumps(payload, ensure_ascii=False, default=str))
+
+
+def _json_mode(args) -> bool:
+    return bool(getattr(args, "json_out", False))
+
+
+def _fail(args, result, message, code):
+    """Report a failure while keeping any partial save receipt."""
+    if _json_mode(args):
+        payload = envelope(ok=False, error=message, code=code)
+        payload["data"] = result
+        _emit(payload)
+    else:
+        print(json.dumps(result, ensure_ascii=False, indent=2), file=sys.stderr)
+    sys.exit(1)
+
+
+def _out(args, result):
+    if _json_mode(args):
+        _emit(envelope(result))
+    else:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+def run(args):
+    token = read_token(args.token_file, create=args.action == "serve")
+    if args.action == "serve":
+        with make_server(token, args.port) as server:
+            print(f"Browser bridge listening on 127.0.0.1:{server.server_port}; "
+                  f"pair the Connector using {args.token_file}", file=sys.stderr)
+            server.serve_forever()
+        return
+    client = BridgeClient(token, args.port)
+    if getattr(args, "destination", None) or getattr(args, "ready_timeout", 30) != 30:
+        capabilities = client.run({"action": "targets"}, args.timeout)["result"]
+        required = {"destination"} if getattr(args, "destination", None) else set()
+        if getattr(args, "ready_timeout", 30) != 30:
+            required.add("ready_timeout")
+        if not capabilities.get("ok") or not required.issubset(capabilities.get("capabilities", [])):
+            raise BridgeError("Connector does not support the requested save options; update and reload it before saving")
+    if args.action == "batch":
+        result = save_batch(client, args.urls, args.target, args.interval, args.timeout,
+                            args.destination, args.ready_timeout)
+        if not result["ok"]:
+            if _json_mode(args):
+                payload = envelope(ok=False, error="Batch has deferred, failed or unattempted papers",
+                                   code="browser_batch_incomplete")
+                payload["data"] = result
+                _emit(payload)
+            else:
+                print(json.dumps(result, ensure_ascii=False, indent=2))
+            sys.exit(1)
+        _out(args, result)
+        return
+    if args.action == "status":
+        result = client.request("/status")
+    elif args.action == "result":
+        result = client.wait(args.job_id, args.timeout)
+    else:
+        request = {"action": args.action}
+        if args.action == "save":
+            request.update(tab_id=args.tab_id, url=args.url, target=args.target,
+                           destination=args.destination, require_pdf=not args.allow_no_pdf)
+        elif args.action == "open":
+            request["url"] = args.url
+        elif args.action in ("inspect", "focus"):
+            request["tab_id"] = args.tab_id
+        if args.action in ("open", "save"):
+            request["background"] = args.background
+        if args.action == "save":
+            request["close_on_success"] = args.close_on_success
+            request["ready_timeout"] = args.ready_timeout
+        result = client.run(request, args.timeout)
+    if result.get("result", {}).get("ok") is False:
+        _fail(args, result, result["result"].get("error", "Browser save failed"), "browser_save_failed")
+    _out(args, result)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="zotero-browser",
+        description="Save through the paired browser Zotero Connector")
+    parser.add_argument("--json", action="store_true", dest="json_out",
+                        help="Print one JSON envelope on stdout")
+    sub = parser.add_subparsers(dest="action", required=True)
+    for action in ACTIONS:
+        bp = sub.add_parser(action)
+        bp.add_argument("--json", action="store_true", dest="json_out", default=argparse.SUPPRESS)
+        bp.add_argument("--port", type=int, default=DEFAULT_PORT)
+        bp.add_argument("--token-file", default=DEFAULT_TOKEN_FILE)
+        if action not in ("serve", "status"):
+            bp.add_argument("--timeout", type=float, default=120)
+        if action == "batch":
+            bp.add_argument("urls", nargs="+", help="Distinct new-publication URLs, after caller duplicate checks")
+            bp.add_argument("--target", help="Require this initial selection; without destination, guard every save")
+            bp.add_argument("--interval", type=float, default=2.0, help="Seconds between papers (0.5–60; default 2)")
+        if action in ("save", "batch"):
+            bp.add_argument("--ready-timeout", type=float, default=30, help="Page/translator readiness budget in seconds (0.5–120; default 30), separate from batch interval and job timeout")
+            bp.add_argument("--destination", help="Move the new save session to this Connector L/C target, like the popup")
+        if action in ("open", "save"):
+            bp.add_argument("--background", action="store_true", help="Open the URL in an inactive tab without focusing its window")
+        if action == "save":
+            bp.add_argument("--close-on-success", action="store_true", help="Close this request's background URL tab after confirmed save; preserve failures and user-touched tabs")
+            selection = bp.add_mutually_exclusive_group(required=True)
+            selection.add_argument("--tab-id", type=int, help="Open browser tab from zotero-browser tabs")
+            selection.add_argument("--url", help="Open this publication URL in the paired browser and save it")
+            bp.add_argument("--target", help="Require this currently selected Connector target (L/C ID)")
+            bp.add_argument("--allow-no-pdf", action="store_true", help="Allow a metadata-only save")
+        if action == "open":
+            bp.add_argument("url", help="HTTP(S) publication URL to open in the paired browser")
+        if action in ("inspect", "focus"):
+            bp.add_argument("--tab-id", type=int, required=True)
+        if action == "result":
+            bp.add_argument("job_id")
+    return parser
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        run(args)
+    except KeyboardInterrupt:
+        if _json_mode(args):
+            _emit(envelope(ok=False, error="Interrupted", code="interrupted"))
+        else:
+            print("\nInterrupted.", file=sys.stderr)
+        sys.exit(130)
+    except Exception as error:
+        # The same shape as a success, so a caller reading stdout sees the failure.
+        if _json_mode(args):
+            _emit(envelope(ok=False, error=str(error),
+                           code=getattr(error, "code", None) or type(error).__name__))
+        else:
+            print(f"Error: {error}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

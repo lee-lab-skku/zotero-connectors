@@ -69,6 +69,8 @@ The flags and results behave as follows:
   Do not open another copy of the URL.
 - **PDF requirement**: A save fails unless a stored PDF is confirmed for each returned item; `--allow-no-pdf` permits an intended metadata-only save.
   A failed save can still have created metadata, and its receipt stays under `data`.
+- **Reused sessions**: `sessionReused: true` means the Connector reopened this page's earlier save session, as a second toolbar click does.
+  Nothing new was saved, and the receipt is that earlier session's.
 - **Timeouts**: A CLI timeout does not cancel the job.
   Recover its outcome with `zotero-browser result JOB_ID` and never submit a second save for it.
   The broker keeps results only while it runs.
@@ -84,12 +86,14 @@ A PDF save waits for an actual translator or PDF and proceeds as soon as one is 
 `--timeout` (default 120) is the CLI's wait for the whole job, so set it above the readiness budget with time left for the download.
 For example, `--ready-timeout 60 --timeout 180` suits slow publishers; both apply only to that invocation.
 
-Two pre-save states create no item:
+These states create no item:
 
 - **`state: loading` with `waitingFor: translator`**: Detection expired, which may mean a slow or unsupported page.
   It is not evidence of a CAPTCHA or of a need for user action.
 - **`state: needs_user_action`**: The page title looks like a challenge page, such as a CAPTCHA.
   This is a title heuristic, not a diagnosis of access rights or the challenge provider.
+- **`state: no_items`**: The save started, but the translator returned no items, so nothing reached Zotero.
+  The page may not have finished filling in; `inspect` the same tab and save it again with `--tab-id` once it has settled.
 
 If a CAPTCHA is visibly in progress or reported as active, defer that tab and do not save it or include it in a batch.
 A helper starting work, an enabled save button, a detected translator, or `inspect` reporting `ready` does not show that the challenge cleared.
@@ -113,7 +117,7 @@ Separate `save` calls have no gap, so pace them yourself.
 The report under `data` replaces the single-job `data.result` with these lists:
 
 - **`completed`**: Confirmed saves.
-- **`deferred`**: Tabs left loading or needing user action, to handle together after the pass, using `focus` only when the user must act.
+- **`deferred`**: Tabs left loading, needing user action, or with no translated items, to handle together after the pass, using `focus` only when the user must act.
 - **`failed`**: Errors, including partial saves that need inspection before any retry.
 - **`unattempted`**: URLs not submitted because the pass stopped.
 

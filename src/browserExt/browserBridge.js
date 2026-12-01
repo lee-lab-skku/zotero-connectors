@@ -171,13 +171,26 @@ Zotero.BrowserBridge = new class {
 		if (!info.detectionDone && !info.isPDF && !info.uninjectable) {
 			throw new Error('Connector detection is not ready; reload the publication tab and retry');
 		}
-		const saved = await Zotero.Connector_Browser.onZoteroButtonElementClick(tab, { cliSave: true });
+		let saved;
+		try {
+			saved = await Zotero.Connector_Browser.onZoteroButtonElementClick(tab, { cliSave: true });
+		}
+		catch (error) {
+			// Page saving stopped before writing and cleared its session, so the
+			// same tab saves again on retry. This is often a page still filling in.
+			if (error.code === 'no_items') {
+				return {ok: false, tab: page, state: 'no_items', desktopSaved: false,
+					error: 'Connector translator returned no items, so nothing was saved; retry the same tab ID once the page has settled'};
+			}
+			throw error;
+		}
 		if (!saved || !saved.sessionID || !saved.desktopSaved) {
 			throw new Error('Connector returned no save receipt. The outcome is unknown; inspect Zotero before retrying');
 		}
 		let after = await Zotero.Connector.callMethod('getSelectedCollection', {});
 		let afterTarget = after.id ? `C${after.id}` : `L${after.libraryID}`;
-		let result = { ...saved, tab: page, selectedTarget: afterTarget, libraryID: after.libraryID, libraryName: after.libraryName };
+		let result = { ...saved, sessionReused: !!saved.sessionReused, tab: page,
+			selectedTarget: afterTarget, libraryID: after.libraryID, libraryName: after.libraryName };
 		if (afterTarget !== target || saved.target !== target) {
 			return { ...result, ok: false, error: 'Zotero target changed during saving; inspect the saved items before retrying' };
 		}

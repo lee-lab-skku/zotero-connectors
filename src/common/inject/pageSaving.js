@@ -309,6 +309,15 @@ let PageSaving = {
 			throw e;
 		}
 		items = this._processNote(items, sessionDetails);
+		if (!items?.length && sessionDetails.saveOptions?.cliSave) {
+			// Upstream completes an empty translation as a save, so the session stays
+			// and the next click only reopens an empty popup. A CLI save needs a
+			// definite outcome and a retry on the same tab, so fail before an empty
+			// session reaches Zotero. onTranslate() then clears the session.
+			let error = new Error('Connector translator returned no items');
+			error.code = 'no_items';
+			throw error;
+		}
 		sessionDetails.items = items;
 		let itemType = translators[0].itemType;
 		let itemSaver = new Zotero.ItemSaver({ sessionID, itemType, baseURI: document.location.href, proxy });
@@ -576,6 +585,13 @@ let PageSaving = {
 			options.resave = true;
 		}
 		
+		// A toolbar save whose translation returned no items leaves a completed
+		// session that saved nothing. A CLI save must not report that session as
+		// its own result, so it translates again instead of reopening the popup.
+		if (options.cliSave && Array.isArray(this.sessionDetails.items) && !this.sessionDetails.items.length) {
+			options.resave = true;
+		}
+
 		// In some cases, we just reopen the popup instead of saving again
 		if (this._shouldReopenProgressWindow(translatorID, options, translator.itemType)) {
 			Zotero.debug(`PageSaving.onTranslate: Reopening popup`);

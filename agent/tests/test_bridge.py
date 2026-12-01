@@ -132,6 +132,20 @@ class BrowserBatchTests(unittest.TestCase):
                 self.assertTrue(call.args[1]["defer_user_action"])
                 self.assertEqual(call.args[1]["action"], "save")
 
+    def test_batch_defers_empty_translation_and_continues(self):
+        from unittest.mock import Mock, patch
+
+        from zotero_browser.bridge import save_batch
+        client = Mock()
+        client.request.side_effect = lambda path, data=None: {"connected": True} if path == "/status" else {"id": data["url"]}
+        results = [{"ok": False, "state": "no_items", "desktopSaved": False, "tab": {"id": 1, "closed": False}},
+                   {"ok": True, "tab": {"id": 2, "closed": True}}]
+        client.wait.side_effect = [{"result": r} for r in results]
+        with patch("zotero_browser.bridge.time.sleep"):
+            report = save_batch(client, ["https://example.org/a", "https://example.org/b"], "L4")
+        self.assertEqual([len(report[k]) for k in ["completed", "deferred", "failed", "unattempted"]], [1, 1, 0, 0])
+        self.assertFalse(report["stopped"])
+
     def test_batch_timeout_retains_job_and_stops_without_resubmission(self):
         from unittest.mock import Mock
 

@@ -68,7 +68,7 @@ try{
  const target=await browser.waitForTarget(t=>t.type()==='service_worker',{timeout:20000}); const worker=await target.worker();
  await worker.evaluate(async()=>{await Zotero.initDeferred.promise; await Zotero.Translators.init(); for(let n=0;n<300 && Zotero.Prefs.get('lastVersion')!==Zotero.version;n++) await new Promise(r=>setTimeout(r,100));});
  const meta={translatorID:'2f22f127-101f-4f9a-b498-999999999999',label:'Bridge fixture',creator:'Test',target:'^http://127\\.0\\.0\\.1:',minVersion:'3.0',maxVersion:'',priority:1,inRepository:true,translatorType:4,browserSupport:'gcsibv',lastUpdated:'2026-10-12 00:00:00'};
- const translatorCode=JSON.stringify(meta)+'\nfunction detectWeb(doc,url){if(url.includes("/frame"))return false;if(url.includes("late=1")&&!doc.querySelector("#late-ready")){Zotero.monitorDOMChanges(doc.body);return false;}return "journalArticle";}\nfunction doWeb(doc,url){var item=new Zotero.Item("journalArticle");item.title="Browser bridge integration paper";item.url=url;item.attachments=[{title:"Full Text PDF",url:url.replace("/paper","/paper.pdf"),mimeType:"application/pdf"}];item.complete();}';
+ const translatorCode=JSON.stringify(meta)+'\nfunction detectWeb(doc,url){if(url.includes("/frame"))return false;if(url.includes("late=1")&&!doc.querySelector("#late-ready")){Zotero.monitorDOMChanges(doc.body);return false;}return "journalArticle";}\nfunction doWeb(doc,url){if(url.includes("empty=1"))return;var item=new Zotero.Item("journalArticle");item.title="Browser bridge integration paper";item.url=url;item.attachments=[{title:"Full Text PDF",url:url.replace("/paper","/paper.pdf"),mimeType:"application/pdf"}];item.complete();}';
  await worker.evaluate(async({base,meta,translatorCode,token,port})=>{
   await Zotero.Prefs.set('connector.url',base+'/');await Zotero.Prefs.set('firstUse',false);
   await Zotero.Prefs.set('translatorMetadata',[meta]);
@@ -166,6 +166,21 @@ try{
  assert.equal(moved.data.result.tab.closed,true);assert.equal(moves.length,1);
  assert.equal(moves[0].sessionID,moved.data.result.sessionID);
  console.log('PASS: destination invokes native session update and confirms final target');
+ // A translation with no items saves nothing, keeps the tab and can be retried on it.
+ selectedLibrary=4;const savesBeforeEmpty=saves.length;
+ const empty=await cli(['save','--url',base+'/paper?empty=1','--target','L4','--background','--close-on-success','--timeout','30']);
+ assert.equal(empty.ok,false,JSON.stringify(empty));assert.equal(empty.data.result.state,'no_items',JSON.stringify(empty));
+ assert.equal(empty.data.result.tab.closed,false);assert.equal(saves.length,savesBeforeEmpty);
+ const emptyID=empty.data.result.tab.id;
+ const emptyAgain=await cli(['save','--tab-id',String(emptyID),'--target','L4','--timeout','30']);
+ assert.equal(emptyAgain.data.result.state,'no_items',JSON.stringify(emptyAgain));assert.equal(saves.length,savesBeforeEmpty);
+ // An empty toolbar session is translated again instead of being reported as the CLI result.
+ await worker.evaluate(async id=>Zotero.Connector_Browser.onZoteroButtonElementClick(await browser.tabs.get(id)),emptyID);
+ for(let n=0;n<100 && saves.length===savesBeforeEmpty;n++) await new Promise(r=>setTimeout(r,100));
+ assert.equal(saves.length,savesBeforeEmpty+1);assert.equal(saves.at(-1).items.length,0);
+ const afterToolbar=await cli(['save','--tab-id',String(emptyID),'--target','L4','--timeout','30']);
+ assert.equal(afterToolbar.data.result.state,'no_items',JSON.stringify(afterToolbar));assert.equal(saves.length,savesBeforeEmpty+1);
+ console.log('PASS: empty translation saves nothing, keeps its tab and retries without a reload, also after an empty toolbar save');
  console.log('PASS: CLI batch saves both PDFs and closes only generated tabs');
  console.log('PASS: background PDF save and cleanup, focus preservation, failed tab retention and explicit focus');
  console.log('PASS: actual translator, cookie-bound PDF, binary upload, repeat safety, failed-PDF receipt, ordinary toolbar save and URL-driven opening/saving');

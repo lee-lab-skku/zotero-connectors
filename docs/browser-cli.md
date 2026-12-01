@@ -91,6 +91,12 @@ A stored PDF receipt confirms the Connector's storage operation, not that the fi
 Use the existing library tools to inspect the resulting item and read the correct full-text attachment, especially when supplementary PDFs are present.
 
 `zotero-browser save` preserves toolbar behavior: repeating a save in the same page session reopens its result, while a reload or another tab may create another item.
+Receipts state this with `sessionReused`; a reused receipt belongs to the earlier save, and nothing new was saved.
+A translation that returns no items is the exception.
+The toolbar completes it as an empty save and reopens that empty result on the next click.
+A CLI save instead stops before writing to Zotero and reports `state: no_items`, with no `desktopSaved` receipt.
+It also clears the page session, so `save --tab-id` on the same tab translates again once the page has settled.
+A CLI save on a page whose earlier toolbar save had no items likewise translates again instead of reopening that session.
 Check the library for duplicates before a new save.
 
 On timeout the CLI reports a job ID and leaves that job running:
@@ -158,7 +164,7 @@ The command saves sequentially in background tabs, with a default two-second int
 Confirmed saves close eligible request-created tabs using the same conservative cleanup rules as `save`.
 It never focuses tabs during the automatic pass.
 
-Completed challenge/loading results and detected multiple-item selectors are collected in `deferred`; terminal partial-save failures are collected in `failed`.
+Completed challenge/loading results, detected multiple-item selectors and translations with no items are collected in `deferred`; terminal partial-save failures are collected in `failed`.
 After the pass, review the combined report and handle retained tabs together, using `focus` only when interaction is needed.
 Do not resubmit a partial save before checking its items and attachments.
 User-touched successful tabs remain open; the caller must not close them to force a completely empty success-tab list.

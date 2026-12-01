@@ -283,3 +283,53 @@ test('detection reset during the final target check prevents saving', async () =
     assert.equal(result.ok, false);
     assert.equal(result.state, 'loading');
 });
+
+function pageContext(translated) {
+    const c = context(); c.messages = [];
+    Object.assign(c.Zotero, {
+        Messaging:{sendMessage:async(...args)=>{c.messages.push(args);}},
+        Inject:{checkActionToServer:async()=>true},
+        Utilities:{randomString:()=> 'fresh-session'},
+        Promise:{delay:async()=>{}},debug(){},logError(){},
+        RemoteTranslate:{translate:async()=>({items:translated})}
+    });
+    c.document={location:{href:'https://journal.example/article'}};
+    vm.runInContext(fs.readFileSync(path.join(root,'src/common/inject/pageSaving.js'),'utf8'),c);
+    const page=c.Zotero.PageSaving;
+    page.translators=[{translatorID:'t',label:'Fixture',itemType:'journalArticle'}];
+    return {c, page};
+}
+test('an empty CLI translation fails before saving and clears the page session', async () => {
+    const {c, page} = pageContext([]);
+    await assert.rejects(page.onTranslate('t',{cliSave:true}), error => error.code === 'no_items');
+    assert.deepEqual(Object.keys(page.sessionDetails), []);
+    assert.ok(c.messages.some(([name, args]) => name === 'progressWindow.done' && args[0] === false));
+});
+test('a CLI save translates again instead of reopening an empty toolbar session', async () => {
+    const {c, page} = pageContext([]);
+    page.sessionDetails = {id:'empty-session', url:'https://journal.example/article', translatorID:'t', items:[]};
+    await assert.rejects(page.onTranslate('t',{cliSave:true}), error => error.code === 'no_items');
+    assert.ok(!c.messages.some(([name, args]) => name === 'progressWindow.show' && args[0] === 'empty-session'));
+    assert.ok(c.messages.some(([name, args]) => name === 'progressWindow.show' && args[0] === 'fresh-session'));
+});
+test('an empty toolbar translation keeps the upstream completed session', async () => {
+    const {page} = pageContext([]);
+    let saved;
+    page.translateAndSave = async function() { this.sessionDetails.items = []; saved = true; return []; };
+    await page.onTranslate('t',{});
+    assert.equal(saved, true);
+    assert.equal(page.sessionDetails.id, 'fresh-session');
+});
+test('no items is reported as a retryable state that keeps the created tab', async () => {
+    const c=backgroundContext();
+    c.Zotero.Connector_Browser.onZoteroButtonElementClick=async()=>{const e=Error('Connector translator returned no items');e.code='no_items';throw e;};
+    const result=await c.Zotero.BrowserBridge.execute(backgroundSave);
+    assert.equal(result.ok,false);assert.equal(result.state,'no_items');assert.equal(result.desktopSaved,false);
+    assert.equal(result.tab.id,9);assert.equal(result.tab.closed,false);assert.equal(c.removed,undefined);
+});
+test('receipts state whether the page session was reused', async () => {
+    const c=context();
+    assert.equal((await c.Zotero.BrowserBridge.execute({action:'save',tab_id:1})).sessionReused,false);
+    c.receipt.sessionReused=true;
+    assert.equal((await c.Zotero.BrowserBridge.execute({action:'save',tab_id:1})).sessionReused,true);
+});

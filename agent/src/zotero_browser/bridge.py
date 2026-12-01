@@ -276,7 +276,7 @@ def save_batch(client, urls, target=None, interval=2.0, timeout=120, destination
             entry["result"] = result
             if result["ok"]:
                 report["completed"].append(entry)
-            elif result.get("state") in ("needs_user_action", "loading"):
+            elif result.get("state") in ("needs_user_action", "loading", "no_items"):
                 report["deferred"].append(entry)
             else:
                 report["failed"].append(entry)

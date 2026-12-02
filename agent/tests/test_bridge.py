@@ -66,6 +66,22 @@ class BrowserBridgeTests(unittest.TestCase):
         with self.assertRaises(BridgeError):
             broker.poll("two")
 
+    def test_connector_counts_as_connected_only_while_it_polls(self):
+        broker = self.server.broker
+        self.assertFalse(self.client.request("/status")["connected"])
+        self.client.request("/poll", {"client": "extension-one"})
+        self.assertTrue(self.client.request("/status")["connected"])
+        # A Connector that is busy with a save, or gone, stops polling.
+        broker.last_seen -= 14
+        self.assertTrue(self.client.request("/status")["connected"])
+        broker.last_seen -= 2
+        self.assertFalse(self.client.request("/status")["connected"])
+        with self.assertRaisesRegex(BridgeError, "No paired Connector is polling"):
+            self.client.run({"action": "tabs"}, 1)
+        self.assertEqual(self.client.request("/status")["jobs"], 0)
+        self.client.request("/poll", {"client": "extension-one"})
+        self.assertTrue(self.client.request("/status")["connected"])
+
     def test_failed_pdf_result_is_preserved(self):
         broker = self.server.broker
         broker.poll("one")

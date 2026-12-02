@@ -385,6 +385,8 @@ The extension setting `browserBridge` is stored in local extension storage with 
 Do not put pairing tokens in diagnostics.
 
 Run the lightweight contract tests with `node --test test/browserBridge.unit.cjs`.
+They also drive the Connector's polling loop against a fake broker and extension storage.
+That covers claiming and reporting a job, resending an unacknowledged result, worker and broker restarts, and replies without the broker's proof.
 The normal build and existing browser suite remain available through the repository's build and test commands.
 
 The broker and command tests run without a browser or a user's Zotero library:
@@ -393,7 +395,7 @@ The broker and command tests run without a browser or a user's Zotero library:
 PYTHONPATH=agent/src python3 -m unittest discover -s agent/tests
 ```
 
-They exercise real loopback HTTP authentication, group-target request forwarding, single dispatch, result recovery, token-file creation and batch pacing.
+They exercise real loopback HTTP authentication, group-target request forwarding, single dispatch, result recovery, the connected state, token-file creation and batch pacing.
 When a command, option or result field changes, update this document and the [zotero-browser skill](../agent/skills/zotero-browser/SKILL.md) in the same change.
 
 For the full browser transport test, build first; `PYTHON` selects the interpreter that runs the broker from `agent/src`:

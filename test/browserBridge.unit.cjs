@@ -600,3 +600,159 @@ test('receipts state whether the page session was reused', async () => {
     c.receipt.sessionReused=true;
     assert.equal((await c.Zotero.BrowserBridge.execute({action:'save',tab_id:1})).sessionReused,true);
 });
+
+// The polling loop against a fake broker and extension storage. Each pass ends
+// in a one-second sleep, which runs at once until `passes` have gone by; the
+// loop then stays parked in that sleep, and `c.parked` resolves.
+function loopContext({passes = 3, stored = {}} = {}) {
+    const c = context();
+    const token = 'k'.repeat(40);
+    const plain = value => JSON.parse(JSON.stringify(value));
+    c.store = {browserBridge: {enabled: true, port: 23120, token, client: 'client-one'}, ...stored};
+    c.events = []; c.jobs = []; c.reported = []; c.brokerID = 'broker-one'; c.protocol = 2;
+    c.browser.storage = {local: {
+        get: async keys => plain(Object.fromEntries([...keys].filter(key => key in c.store).map(key => [key, c.store[key]]))),
+        set: async values => {
+            for (const [key, value] of Object.entries(plain(values))) { c.store[key] = value; c.events.push(['set', key, value]); }
+        },
+        remove: async key => { delete c.store[key]; c.events.push(['remove', key]); }
+    }};
+    // Returns a status and a body, and optionally the token that signs the reply.
+    c.reply = (method, path, body) => {
+        if (method === 'GET' && path === '/status') return [200, {protocol: 2, brokerID: c.brokerID, connected: true, jobs: 0}];
+        if (path === '/poll') return [200, {protocol: c.protocol, brokerID: c.brokerID, job: c.jobs.shift() || null}];
+        if (path.startsWith('/jobs/')) { c.reported.push({id: path.slice(6), ...body}); return [200, {}]; }
+        return [404, {error: 'Unknown bridge endpoint'}];
+    };
+    c.fetch = async (url, options) => {
+        const path = new URL(url).pathname;
+        const body = options.body === undefined ? undefined : JSON.parse(Buffer.from(options.body).toString());
+        c.events.push([options.method, path, body, options.headers['X-Bridge-Nonce']]);
+        const [status, data, signer = token] = c.reply(options.method, path, body);
+        return brokerReply(signer, options.headers, status, JSON.stringify(data));
+    };
+    const bridge = c.Zotero.BrowserBridge, execute = bridge.execute.bind(bridge);
+    bridge.execute = (request, id) => { c.events.push(['execute', id]); return (c.execute || execute)(request, id); };
+    let turns = 0;
+    c.parked = new Promise(resolve => {
+        c.setTimeout = (callback, ms) => { if (ms !== 1000 || ++turns < passes) callback(); else resolve(); };
+    });
+    c.run = async () => { bridge.start(); await c.parked; return c.trace(); };
+    c.trace = () => c.events.map(([kind, name, value]) => kind === 'set' ? `set ${name}${value.result ? '+result' : ''}`
+        : name === undefined ? kind : `${kind} ${name}`);
+    return c;
+}
+const idlePass = ['GET /status', 'POST /poll'];
+
+test('an unpaired, disabled or malformed pairing sends nothing to the broker', async () => {
+    const paired = {enabled: true, port: 23120, token: 'k'.repeat(40), client: 'client-one'};
+    for (const browserBridge of [undefined, {...paired, enabled: false}, {...paired, token: 'short'},
+            {...paired, token: 'k'.repeat(39) + ' '}, {...paired, port: 0}, {...paired, port: '23120'}]) {
+        const c = loopContext({stored: {browserBridge}});
+        c.jobs.push({id: 'job-1', request: {action: 'tabs'}});
+        assert.deepEqual(await c.run(), []);
+        assert.equal(c.jobs.length, 1);
+    }
+});
+
+test('the job loop stores a claimed job before running it and reports its result once', async () => {
+    const c = loopContext({passes: 3});
+    c.jobs.push({id: 'job-1', request: {action: 'tabs'}});
+    assert.deepEqual(await c.run(), [...idlePass, 'set browserBridgePending', 'execute job-1', 'set browserBridgePending+result',
+        'GET /status', 'POST /jobs/job-1', 'remove browserBridgePending', 'POST /poll', ...idlePass]);
+    // The stored claim names the broker, so a later worker can tell whose job it was.
+    assert.deepEqual(c.events.find(([kind]) => kind === 'set')[2], {id: 'job-1', brokerID: 'broker-one'});
+    assert.equal(c.reported.length, 1);
+    assert.equal(c.reported[0].client, 'client-one');
+    assert.deepEqual(c.reported[0].result, {ok: true, tabs: [{id: 1, title: 'Paper', url: 'https://journal.example/article'}]});
+    assert.ok(c.events.filter(([, path]) => path === '/poll').every(([, , body]) => body.client === 'client-one'));
+    assert.equal(c.store.browserBridgePending, undefined);
+});
+
+test('a result the broker did not acknowledge is sent again without repeating the job', async () => {
+    const c = loopContext({passes: 4});
+    c.jobs.push({id: 'job-r', request: {action: 'reload'}});
+    c.browser.runtime = {reload: () => c.events.push(['reload']), getManifest: () => ({version: '5.0.999'})};
+    const reply = c.reply; let refusals = 1;
+    c.reply = (method, path, body) => path === '/jobs/job-r' && refusals-- > 0 ? [500, {error: 'unavailable'}] : reply(method, path, body);
+    // The refused pass ends without polling, and the action that follows the
+    // report, here the Connector's reload, waits for the acknowledgement.
+    assert.deepEqual(await c.run(), [...idlePass, 'set browserBridgePending', 'execute job-r', 'set browserBridgePending+result',
+        'GET /status', 'POST /jobs/job-r',
+        'GET /status', 'POST /jobs/job-r', 'remove browserBridgePending', 'reload', 'POST /poll', ...idlePass]);
+    assert.equal(c.reported.length, 1);
+    assert.equal(c.reported[0].result.reloading, true);
+});
+
+test('a job interrupted by a worker restart is reported as unknown or as stored, and never run again', async () => {
+    const interrupted = loopContext({passes: 2, stored: {browserBridgePending: {id: 'job-9', brokerID: 'broker-one'}}});
+    assert.deepEqual(await interrupted.run(), ['GET /status', 'POST /jobs/job-9', 'remove browserBridgePending', 'POST /poll', ...idlePass]);
+    assert.equal(interrupted.reported[0].result.ok, false);
+    assert.match(interrupted.reported[0].result.error, /^Connector restarted during this save; outcome unknown/);
+    const receipt = {ok: true, sessionID: 'session', desktopSaved: true};
+    const finished = loopContext({passes: 2, stored: {browserBridgePending: {id: 'job-9', brokerID: 'broker-one', result: receipt}}});
+    assert.ok(!(await finished.run()).some(event => event.startsWith('execute')));
+    assert.deepEqual(finished.reported, [{id: 'job-9', client: 'client-one', result: receipt}]);
+});
+
+test('a receipt held for a broker that has restarted is set aside instead of sent', async () => {
+    const pending = {id: 'job-9', brokerID: 'broker-zero', result: {ok: true, sessionID: 'session'}};
+    const c = loopContext({passes: 2, stored: {browserBridgePending: pending}});
+    assert.deepEqual(await c.run(), ['GET /status', 'set browserBridgeLostReceipt+result', 'remove browserBridgePending', 'POST /poll', ...idlePass]);
+    assert.deepEqual(c.store.browserBridgeLostReceipt, pending);
+    assert.deepEqual(c.reported, []);
+});
+
+test('a job from another protocol or without the broker proof is not run', async () => {
+    const old = loopContext({passes: 2}); old.protocol = 1;
+    old.jobs.push({id: 'job-1', request: {action: 'tabs'}});
+    assert.deepEqual(await old.run(), [...idlePass, ...idlePass]);
+    assert.equal(old.store.browserBridgePending, undefined);
+    // A process on the broker's port that lacks the token can sign nothing.
+    for (const forged of ['/poll', '/status']) {
+        const c = loopContext({passes: 1});
+        const reply = c.reply;
+        c.reply = (method, path, body) => path === forged
+            ? [200, {protocol: 2, brokerID: c.brokerID, job: {id: 'forged', request: {action: 'tabs'}}}, 'i'.repeat(40)] : reply(method, path, body);
+        assert.deepEqual(await c.run(), forged === '/poll' ? idlePass : ['GET /status']);
+        assert.equal(c.store.browserBridgePending, undefined);
+    }
+});
+
+test('an idle loop polls on every pass with a fresh nonce, which keeps the broker connected', async () => {
+    const c = loopContext({passes: 4});
+    assert.deepEqual(await c.run(), [...idlePass, ...idlePass, ...idlePass, ...idlePass]);
+    assert.equal(new Set(c.events.map(event => event[3])).size, 8);
+});
+
+test('a running job holds the loop, so nothing is polled until its result is stored', async () => {
+    const c = loopContext({passes: 2});
+    c.jobs.push({id: 'job-slow', request: {action: 'save', tab_id: 1}});
+    const started = new Promise(resolve => { c.execute = () => new Promise(finish => { c.finish = finish; resolve(); }); });
+    c.Zotero.BrowserBridge.start();
+    await started;
+    const claimed = c.trace();
+    for (let n = 0; n < 20; n++) await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(c.trace(), claimed);
+    assert.deepEqual(claimed, [...idlePass, 'set browserBridgePending', 'execute job-slow']);
+    c.finish({ok: true, sessionID: 'session'});
+    await c.parked;
+    assert.deepEqual(c.trace().slice(claimed.length), ['set browserBridgePending+result',
+        'GET /status', 'POST /jobs/job-slow', 'remove browserBridgePending', 'POST /poll']);
+});
+
+test('a failed job reports its own instruction, or a fixed message in place of anything else', async () => {
+    const instruction = 'Select L1 in Zotero first (currently L4); no save was started';
+    for (const [thrown, expected] of [[Error(instruction), instruction],
+            [Error('HTTP request to https://journal.example/citation?token=secret rejected with status 500'),
+                'Browser save failed; inspect Connector progress and Zotero before retrying']]) {
+        const c = loopContext({passes: 2});
+        c.jobs.push({id: 'job-1', request: {action: 'save', tab_id: 1}});
+        c.execute = async () => { throw thrown; };
+        await c.run();
+        assert.equal(c.reported.length, 1);
+        assert.equal(c.reported[0].result.ok, false);
+        assert.equal(c.reported[0].result.error, expected);
+        assert.ok(!JSON.stringify(c.reported).includes('secret'));
+    }
+});

@@ -50,6 +50,40 @@ For Windows browsers with WSL, verify `zotero-browser status` first; if localhos
 Do not expose the broker on a LAN interface.
 A second browser/profile uses a separate port and token file via `--port` and `--token-file` on each command.
 
+## Installing, updating and reverting
+
+A development install replaces the browser's Connector and adds a command, so it needs more care than the steps in [Setup](#setup).
+These requirements apply to it:
+
+- **Build tools**: `build.sh` runs under Bash and uses `rsync`, `jq`, Perl and `rsvg-convert` (`librsvg2-bin` on Debian and Ubuntu, `librsvg` on Homebrew).
+  `npm ci` needs Node.js 22.12 or later, the lower bound of the Puppeteer test dependency.
+  Set `PUPPETEER_SKIP_DOWNLOAD=true` when you will not run the integration check, which alone needs Puppeteer's browser.
+- **One host**: Zotero desktop, the browser and `zotero-browser` must share `127.0.0.1`.
+  When the command runs in a container, over SSH or on another host, its loopback differs and this setup does not apply.
+- **Browser profile**: Load the extension in the profile that has your usual logins, institutional network or proxy access.
+  A separate profile shares none of them, so its failures say nothing about your usual access.
+
+The development extension and the official Connector have the same name and must not run at the same time:
+
+- **Chrome and Edge**: Disable the official Connector rather than removing it, and tell the two apart by the loaded path and the Browser CLI preference.
+  An unpacked extension's ID follows its load path, so loading it from another path starts with empty storage.
+  Pair it again and restart the broker, which accepts only the first extension client that polls it.
+- **Firefox**: The build keeps the official add-on ID `zotero@chnm.gmu.edu`, so it replaces the official Connector rather than running beside it.
+  A temporary add-on is removed when Firefox restarts.
+  A permanent install in release Firefox needs a separately signed build with its own add-on ID, which this repository does not provide.
+
+To update, keep the extension and the command at the same commit:
+
+1. Resolve unfinished saves with `zotero-browser result` first, because restarting the broker discards its results.
+1. Pull the branch, then run `git submodule update --init`, `npm ci` and `./build.sh -d`.
+1. Reinstall the command with `uv tool install --force --reinstall ./agent`.
+1. Restart the broker, reload the extension, and reload open publication tabs.
+
+To revert to the official Connector, resolve unfinished saves and stop the broker.
+Disable Browser CLI and the development extension, then enable the official Connector again.
+`uv tool uninstall zotero-browser` removes the command.
+Reverting the software leaves the items and files already saved in Zotero as they are.
+
 ## Login and publisher checks
 
 The paired browser must already be running; `--url` opens the tab for you but does not launch the browser process.

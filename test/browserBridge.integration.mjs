@@ -224,6 +224,12 @@ try{
  assert.equal(fallback.ok,true,JSON.stringify(fallback));
  assert.equal(fallback.data.result.translator,'Bridge fallback fixture');assert.equal(fallback.data.result.translatorFallback,true);
  console.log('PASS: toolbar keeps the webpage fallback, and a translator fallback is named in the CLI receipt');
+ // hide minimizes the tab's window in place. Headless Chromium does not restore a
+ // minimized window on focus, so restoring is left to checks in a real browser.
+ const hidden=await cli(['hide','--tab-id',String(toolbarID)]);
+ assert.equal(hidden.ok,true,JSON.stringify(hidden));assert.equal(hidden.data.result.windowState,'minimized');
+ assert.equal(await worker.evaluate(async id=>(await browser.windows.get((await browser.tabs.get(id)).windowId)).state,toolbarID),'minimized');
+ console.log('PASS: hide minimizes the window holding a tab');
  console.log('PASS: CLI batch saves both PDFs and closes only generated tabs');
  console.log('PASS: background PDF save and cleanup, focus preservation, failed tab retention and explicit focus');
  console.log('PASS: actual translator, cookie-bound PDF, binary upload, repeat safety, failed-PDF receipt, ordinary toolbar save and URL-driven opening/saving');

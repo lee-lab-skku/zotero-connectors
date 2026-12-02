@@ -106,6 +106,7 @@ If a CAPTCHA is visibly in progress or reported as active, defer that tab and do
 A helper starting work, an enabled save button, a detected translator, or `inspect` reporting `ready` does not show that the challenge cleared.
 Confirm clearance from the page itself or from the user, then inspect and resume the same tab; a fixed delay is not confirmation.
 The tool does not solve CAPTCHAs, and CAPTCHA extensions are optional parts of the browser environment.
+When the browser is kept minimized, `focus` shows the tab to the user, and `zotero-browser --json hide --tab-id ID` minimizes its window again once the user is done.
 
 ## Saving a batch
 

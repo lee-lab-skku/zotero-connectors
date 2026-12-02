@@ -23,7 +23,7 @@ from zotero_browser.bridge import (
 COMMAND = "browser"
 SCHEMA_VERSION = 1
 DEFAULT_TOKEN_FILE = "~/.config/zotero-browser/bridge.token"
-ACTIONS = ("serve", "status", "tabs", "targets", "open", "inspect", "focus", "save", "batch", "result")
+ACTIONS = ("serve", "status", "tabs", "targets", "open", "inspect", "focus", "hide", "save", "batch", "result")
 
 
 def envelope(data=None, *, ok=True, error=None, code=None):
@@ -102,7 +102,7 @@ def run(args):
                            destination=args.destination, require_pdf=not args.allow_no_pdf)
         elif args.action == "open":
             request["url"] = args.url
-        elif args.action in ("inspect", "focus"):
+        elif args.action in ("inspect", "focus", "hide"):
             request["tab_id"] = args.tab_id
         if args.action in ("open", "save"):
             request["background"] = args.background
@@ -147,7 +147,7 @@ def build_parser() -> argparse.ArgumentParser:
             bp.add_argument("--allow-no-pdf", action="store_true", help="Allow a metadata-only save")
         if action == "open":
             bp.add_argument("url", help="HTTP(S) publication URL to open in the paired browser")
-        if action in ("inspect", "focus"):
+        if action in ("inspect", "focus", "hide"):
             bp.add_argument("--tab-id", type=int, required=True)
         if action == "result":
             bp.add_argument("job_id")

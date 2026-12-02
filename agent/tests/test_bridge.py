@@ -108,6 +108,15 @@ class BrowserBridgeTests(unittest.TestCase):
         self.assertTrue(broker.get(job["id"])["result"]["tab"]["closed"])
         self.assertEqual(broker.submit({"action": "focus", "tab_id": 1})["request"]["tab_id"], 1)
 
+    def test_hide_requires_an_existing_tab(self):
+        broker = self.server.broker
+        for action in ("hide",):
+            for request in [{"action": action}, {"action": action, "url": "https://example.org"},
+                            {"action": action, "tab_id": 1, "background": True}]:
+                with self.assertRaises(BridgeError):
+                    broker.submit(request)
+            self.assertEqual(broker.submit({"action": action, "tab_id": 4})["request"], {"action": action, "tab_id": 4})
+
 
 class BrowserBatchTests(unittest.TestCase):
     def test_batch_defers_attention_without_focus_and_paces_saves(self):

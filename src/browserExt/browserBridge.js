@@ -108,6 +108,16 @@ Zotero.BrowserBridge = new class {
 			await browser.windows.update(tab.windowId, {focused: true});
 			return {ok: true, tab: this._tabStatus(tab)};
 		}
+		if (request.action === 'hide') {
+			// Minimizing keeps the page and its state in the same process, so
+			// focus can show a challenge to the user later without a reload.
+			const tab = await browser.tabs.get(request.tab_id);
+			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
+			await browser.windows.update(tab.windowId, {state: 'minimized'});
+			const window = await browser.windows.get(tab.windowId);
+			return {ok: window.state === 'minimized', tab: this._tabStatus(tab), windowState: window.state,
+				...(window.state === 'minimized' ? {} : {error: 'Connector could not minimize the window holding this tab'})};
+		}
 		if (request.action === 'inspect') {
 			const tab = await browser.tabs.get(request.tab_id);
 			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
@@ -123,9 +133,9 @@ Zotero.BrowserBridge = new class {
 		const target = selected.id ? `C${selected.id}` : `L${selected.libraryID}`;
 		if (request.action === 'targets') {
 			return { ok: true, selected: target, libraryID: selected.libraryID,
-				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout'] };
+				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout', 'hide'] };
 		}
-		if (request.action !== 'save') throw new Error('Unknown browser action');
+		if (request.action !== 'save') throw new Error('Connector does not support this browser action; update and reload it');
 		if (request.target && request.target !== target) {
 			throw new Error(`Select ${request.target} in Zotero first (currently ${target}); no save was started`);
 		}

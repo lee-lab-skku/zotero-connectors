@@ -54,9 +54,9 @@ class Broker:
 
     def submit(self, data):
         action = data.get("action")
-        if action not in ("tabs", "targets", "open", "inspect", "focus", "save"):
+        if action not in ("tabs", "targets", "open", "inspect", "focus", "hide", "save"):
             raise BridgeError("Unknown browser action")
-        if action in ("open", "inspect", "focus", "save"):
+        if action in ("open", "inspect", "focus", "hide", "save"):
             url, tab = data.get("url"), data.get("tab_id")
             if (url is None) == (tab is None):
                 raise BridgeError("Provide exactly one URL or tab_id")
@@ -68,7 +68,7 @@ class Broker:
                     raise BridgeError("URL must be HTTP(S), without embedded credentials")
             elif type(tab) is not int or tab < 0:
                 raise BridgeError("tab_id must be a non-negative integer from browser tabs")
-            if action in ("inspect", "focus") and url is not None:
+            if action in ("inspect", "focus", "hide") and url is not None:
                 raise BridgeError(f"{action} requires an existing tab_id")
             if action == "open" and tab is not None:
                 raise BridgeError("open requires a URL")

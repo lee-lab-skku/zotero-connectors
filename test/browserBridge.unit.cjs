@@ -189,6 +189,22 @@ test('focus explicitly activates the requested tab and its window', async () => 
     assert.equal(c.focusWindow.id,2);assert.equal(c.focusWindow.focused,true);assert.equal(c.calls.length,0);
 });
 
+test('hide minimizes the window holding the tab without changing tabs', async () => {
+    const c=backgroundContext();let state='normal';
+    c.browser.tabs.update=async()=>{throw Error('hide must not activate tabs');};
+    c.browser.windows={update:async(id,options)=>{c.hideWindow={id,...options};state=options.state;},get:async id=>({id,state})};
+    const result=await c.Zotero.BrowserBridge.execute({action:'hide',tab_id:9});
+    assert.equal(result.ok,true);assert.equal(result.windowState,'minimized');
+    assert.equal(c.hideWindow.id,2);assert.equal(c.hideWindow.state,'minimized');assert.equal(c.calls.length,0);
+});
+
+test('hide reports a window that stayed visible', async () => {
+    const c=backgroundContext();
+    c.browser.windows={update:async()=>{},get:async id=>({id,state:'normal'})};
+    const result=await c.Zotero.BrowserBridge.execute({action:'hide',tab_id:9});
+    assert.equal(result.ok,false);assert.equal(result.windowState,'normal');assert.match(result.error,/^Connector /);
+});
+
 test('batch defers multiple-item selectors before invoking a save', async () => {
     const c=backgroundContext();
     c.Zotero.Connector_Browser.getTabInfo=()=>({detectionDone:true,translators:[{label:'Search results',itemType:'multiple'}]});

@@ -104,7 +104,7 @@ Do not treat a fresh profile's failure as proof that your ordinary authenticated
 ## Transport scope
 
 This transport is disabled until paired.
-It polls an authenticated loopback broker and only supports opening, inspecting and focusing publication tabs, listing tabs and targets, and invoking save.
+It polls an authenticated loopback broker and only supports opening, inspecting and focusing publication tabs, minimizing their windows, listing tabs and targets, and invoking save.
 It neither exports cookies nor accepts arbitrary JavaScript commands.
 After the final Zotero target lookup, the Connector rechecks the current tab and detection state before invoking save.
 A challenge or loading state appearing during that lookup preserves the tab and starts no save.
@@ -184,6 +184,10 @@ A cleanup failure does not invalidate a successful save; do not repeat the save 
 Closing a tab follows storage confirmation, not independent verification of the paper's identity or completeness.
 
 Use `zotero-browser focus --tab-id ID` explicitly when a retained tab needs user interaction, then resume saving with `--tab-id ID`.
+`zotero-browser hide --tab-id ID` minimizes the window holding that tab, for a browser kept out of sight between such interactions.
+The page stays loaded in the minimized window, so a later `focus` shows it as it was, including a challenge in progress.
+The result reports the window's `windowState`, and `ok: false` if the window did not minimize.
+Browsers can slow timers and rendering in minimized windows, which may delay detection on slow pages.
 The Connector does not automatically focus failed tabs, solve CAPTCHAs, or control third-party challenge extensions.
 Such extensions are optional browser-environment components; page readiness determines whether saving proceeds.
 
@@ -195,6 +199,7 @@ A future headless launcher would own browser processes and profiles separately.
 zotero-browser --json save --url https://doi.org/10.1002/pola.11083 --target L4 --background --close-on-success
 zotero-browser --json focus --tab-id 42
 zotero-browser --json save --tab-id 42 --target L4
+zotero-browser --json hide --tab-id 42
 ```
 
 Use the actual target and tab IDs returned in your environment.
@@ -288,4 +293,5 @@ This starts an isolated Chromium profile, a cookie-protected fixture publisher, 
 It covers the Chromium build only; the Firefox build shares the bridge code but is not exercised by it.
 It runs the real translator and attachment pipeline, checks the uploaded bytes and repeat-save behavior, and verifies a PDF failure after metadata creation.
 It also checks empty translations, refused translator requests, translator fallback and the toolbar's unchanged behavior in those cases.
+It minimizes a tab's window with `hide`; headless Chromium does not restore a minimized window on `focus`, so that is not checked.
 It does not write to your Zotero library.

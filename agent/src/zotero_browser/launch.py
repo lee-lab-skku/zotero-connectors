@@ -95,11 +95,28 @@ def windows_script(config: dict) -> str:
     ])
 
 
+def _names_profile(argument: bytes, wanted: bytes) -> bool:
+    """Whether a command-line argument selects the data directory.
+
+    Chromium on Linux rewrites its command line into one string joined by
+    spaces, so the switch can sit inside an argument. There it must end the
+    string or precede another switch: a directory whose name merely starts
+    with this one, such as "profile 2" beside "profile", is another profile.
+    """
+    start = 0
+    while (at := argument.find(wanted, start)) >= 0:
+        before, after = argument[:at], argument[at + len(wanted):]
+        if (not before or before.endswith(b" ")) and (not after or after.startswith(b" -")):
+            return True
+        start = at + 1
+    return False
+
+
 def _native_running(config: dict, proc: Path) -> bool:
     wanted = f"--user-data-dir={os.path.expanduser(config['user_data_dir'])}".encode()
     for cmdline in proc.glob("[0-9]*/cmdline"):
         try:
-            if wanted in cmdline.read_bytes().split(b"\0"):
+            if any(_names_profile(argument, wanted) for argument in cmdline.read_bytes().split(b"\0")):
                 return True
         except OSError:
             continue

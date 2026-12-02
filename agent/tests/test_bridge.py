@@ -460,6 +460,17 @@ class BrowserLaunchTests(unittest.TestCase):
             (Path(proc) / "42").mkdir()
             (Path(proc) / "42" / "cmdline").write_bytes(f"{browser}\0--user-data-dir={home_profile}\0".encode())
             self.assertFalse(start(config, popen=lambda *a, **k: self.fail("started twice"), proc=Path(proc)))
+            # Chromium on Linux rewrites its command line into one string joined by spaces.
+            joined = Path(proc) / "42" / "cmdline"
+            for title, running in [(f"{browser} --password-store=basic --user-data-dir={home_profile} --no-first-run\0", True),
+                                   (f"{browser} --user-data-dir={home_profile}\0", True),
+                                   (f"{browser} --user-data-dir={home_profile} 2 --no-first-run\0", False),
+                                   (f"{browser} --user-data-dir={home_profile}-old --no-first-run\0", False),
+                                   (f"{browser} --flag=x--user-data-dir={home_profile} --no-first-run\0", False)]:
+                joined.write_bytes(title.encode())
+                opened = []
+                self.assertEqual(start(config, popen=lambda command, **_: opened.append(command), proc=Path(proc)), not running, title)
+                self.assertEqual(len(opened), 0 if running else 1)
             for missing in [str(Path(bin_dir) / "nothing"), "no-such-browser-on-path"]:
                 with self.assertRaises(BridgeError):
                     start({**config, "browser": missing}, popen=lambda *a, **k: self.fail("started"), proc=Path("/nonexistent"))

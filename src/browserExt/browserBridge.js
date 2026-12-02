@@ -218,8 +218,21 @@ Zotero.BrowserBridge = new class {
 		return tab;
 	}
 
-	async execute(request) {
-		const context = {activated: new Set()};
+	// Runs an action that must wait until its job's result reached the broker.
+	async _runAfterReport(jobId) {
+		const after = this._afterReport;
+		if (!after || after.jobId !== jobId) return;
+		this._afterReport = null;
+		try {
+			await after.run();
+		}
+		catch (_) {
+			// The result already went out; the caller checks the browser state.
+		}
+	}
+
+	async execute(request, jobId) {
+		const context = {activated: new Set(), jobId};
 		const onActivated = ({tabId}) => context.activated.add(tabId);
 		browser.tabs.onActivated.addListener(onActivated);
 		try {
@@ -289,12 +302,14 @@ Zotero.BrowserBridge = new class {
 			const tab = await browser.tabs.get(request.tab_id);
 			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
 			const page = this._tabStatus(tab);
-			// The Connector runs inside this browser: closing its last window
-			// would quit it before the result reaches the broker.
 			const windows = await browser.windows.getAll({windowTypes: ['normal']});
 			const windowTabs = await browser.tabs.query({windowId: tab.windowId});
 			if (windows.length < 2 && (request.window || windowTabs.length < 2)) {
-				throw new Error('Connector will not close the browser\'s last window; close it in the browser');
+				// Closing the last window quits the browser and the Connector in it,
+				// so the result goes to the broker first and the window closes after.
+				this._afterReport = {jobId: context.jobId, run: () => browser.windows.remove(tab.windowId)};
+				return {ok: true, tab: {...page, closed: false}, browserClosing: true,
+					window: {closed: false, tabCount: windowTabs.length}};
 			}
 			if (request.window) {
 				await browser.windows.remove(tab.windowId);
@@ -472,6 +487,7 @@ Zotero.BrowserBridge = new class {
 							error: 'Connector restarted during this save; outcome unknown. Inspect Zotero before retrying' };
 						await this.request(config, `/jobs/${pending.id}`, { client: config.client, result });
 						await browser.storage.local.remove('browserBridgePending');
+						await this._runAfterReport(pending.id);
 					}
 					const response = await this.request(config, '/poll', { client: config.client });
 					if (response.protocol !== 1) throw new Error('Unsupported bridge protocol');
@@ -479,7 +495,7 @@ Zotero.BrowserBridge = new class {
 						pending = { id: response.job.id, brokerID: response.brokerID };
 						await browser.storage.local.set({ browserBridgePending: pending });
 						try {
-							pending.result = await this.execute(response.job.request);
+							pending.result = await this.execute(response.job.request, response.job.id);
 						}
 						catch (error) {
 							// Do not relay publisher URLs, response bodies or credentials.

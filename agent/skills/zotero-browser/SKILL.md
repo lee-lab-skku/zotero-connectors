@@ -116,7 +116,7 @@ Handle the browser's windows and tabs with these commands:
 - **Hiding**: `hide --tab-id ID` minimizes the window again once the user is done; the page stays loaded.
 - **Closing**: `close --tab-id ID` closes a tab, and `--window` closes the whole window holding it.
   Close only tabs this work opened or the user asked to close, after their outcome is settled, because closing discards the page.
-  Neither closes the browser's last window.
+  Closing the last window quits the browser after the result arrives with `browserClosing: true`; `launch` starts it again.
 
 ## Reading a publication page
 

@@ -298,7 +298,7 @@ test('find counts a phrase in page text, including hidden panels, and returns sh
     assert.ok(!JSON.stringify(result).includes('var movie'));
 });
 
-test('close removes a tab, or its window, but never the last window', async () => {
+test('close removes a tab or its window, and closes the last window only after reporting', async () => {
     const c=backgroundContext();
     const windows=[{id:2},{id:3}];c.windowTabs=[c.tab,{id:10}];
     c.browser.windows={getAll:async()=>windows,remove:async id=>{c.removedWindow=id;}};
@@ -308,12 +308,19 @@ test('close removes a tab, or its window, but never the last window', async () =
     const win=await c.Zotero.BrowserBridge.execute({action:'close',tab_id:9,window:true});
     assert.equal(win.ok,true);assert.equal(c.removedWindow,2);assert.equal(win.window.tabCount,2);
     windows.pop();c.removed=c.removedWindow=undefined;
-    await assert.rejects(c.Zotero.BrowserBridge.execute({action:'close',tab_id:9,window:true}),/last window/);
-    c.windowTabs=[c.tab];
-    await assert.rejects(c.Zotero.BrowserBridge.execute({action:'close',tab_id:9}),/last window/);
-    assert.equal(c.removed,undefined);assert.equal(c.removedWindow,undefined);
+    const bridge=c.Zotero.BrowserBridge;
+    for(const request of [{action:'close',tab_id:9,window:true},{action:'close',tab_id:9}]){
+        if(!request.window)c.windowTabs=[c.tab];
+        const last=await bridge.execute(request,'job-last');
+        assert.equal(last.ok,true);assert.equal(last.browserClosing,true);assert.equal(last.tab.closed,false);
+        // Nothing closes before the result is reported, and only for that job.
+        assert.equal(c.removedWindow,undefined);assert.equal(c.removed,undefined);
+        await bridge._runAfterReport('another-job');assert.equal(c.removedWindow,undefined);
+        await bridge._runAfterReport('job-last');assert.equal(c.removedWindow,2);
+        c.removedWindow=undefined;await bridge._runAfterReport('job-last');assert.equal(c.removedWindow,undefined);
+    }
     c.windowTabs=[c.tab,{id:10}];
-    assert.equal((await c.Zotero.BrowserBridge.execute({action:'close',tab_id:9})).ok,true);
+    assert.equal((await bridge.execute({action:'close',tab_id:9})).ok,true);assert.equal(c.removed,9);
 });
 
 test('batch defers multiple-item selectors before invoking a save', async () => {

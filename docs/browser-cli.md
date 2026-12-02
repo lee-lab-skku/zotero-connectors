@@ -266,7 +266,8 @@ Browsers can slow timers and rendering in minimized windows, which may delay det
 
 `zotero-browser close --tab-id ID` closes that tab, and `--window` closes the whole window holding it, reporting how many tabs it had.
 Closing discards the page, including a challenge in progress, so close a retained tab only once its outcome is settled.
-Neither closes the browser's last window, because the Connector runs inside the browser and could not report the result.
+Closing the browser's last window, or the last tab in it, quits the browser; the result arrives first with `browserClosing: true`, and the window closes after it.
+The broker then reports `connected: false`, and `zotero-browser launch` starts the profile again.
 The Connector does not automatically focus failed tabs, solve CAPTCHAs, or control third-party challenge extensions.
 Such extensions are optional browser-environment components; page readiness determines whether saving proceeds.
 

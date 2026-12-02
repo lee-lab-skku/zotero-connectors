@@ -23,8 +23,8 @@ from zotero_browser.bridge import (
 COMMAND = "browser"
 SCHEMA_VERSION = 1
 DEFAULT_TOKEN_FILE = "~/.config/zotero-browser/bridge.token"
-ACTIONS = ("serve", "status", "tabs", "targets", "open", "inspect", "read", "focus", "hide", "save", "batch",
-           "result")
+ACTIONS = ("serve", "status", "tabs", "targets", "open", "inspect", "read", "find", "focus", "hide",
+           "close", "save", "batch", "result")
 
 
 def envelope(data=None, *, ok=True, error=None, code=None):
@@ -103,8 +103,12 @@ def run(args):
                            destination=args.destination, require_pdf=not args.allow_no_pdf)
         elif args.action == "open":
             request["url"] = args.url
-        elif args.action in ("inspect", "read", "focus", "hide"):
+        elif args.action in ("inspect", "read", "find", "focus", "hide", "close"):
             request["tab_id"] = args.tab_id
+        if args.action == "find":
+            request["text"] = args.text
+        if args.action == "close":
+            request["window"] = args.window
         if args.action in ("open", "save"):
             request["background"] = args.background
         if args.action == "save":
@@ -148,8 +152,12 @@ def build_parser() -> argparse.ArgumentParser:
             bp.add_argument("--allow-no-pdf", action="store_true", help="Allow a metadata-only save")
         if action == "open":
             bp.add_argument("url", help="HTTP(S) publication URL to open in the paired browser")
-        if action in ("inspect", "read", "focus", "hide"):
+        if action in ("inspect", "read", "find", "focus", "hide", "close"):
             bp.add_argument("--tab-id", type=int, required=True)
+        if action == "find":
+            bp.add_argument("text", help="Phrase to count in the page text (2-100 characters); returns short excerpts")
+        if action == "close":
+            bp.add_argument("--window", action="store_true", help="Close the whole window holding the tab")
         if action == "result":
             bp.add_argument("job_id")
     return parser

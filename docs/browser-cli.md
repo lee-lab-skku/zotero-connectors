@@ -91,12 +91,17 @@ Reverting the software leaves the items and files already saved in Zotero as the
 The paired browser must already be running; `--url` opens the tab for you but does not launch the browser process.
 `zotero-browser open URL` opens a page without saving, and `zotero-browser inspect --tab-id ID` reports its current title, detection state and available translators.
 The Connector waits up to 30 seconds for page detection.
-Common challenge-page titles produce `state: needs_user_action`; a loading timeout produces `state: loading`.
-These are observations based on page state, not a diagnosis of subscription rights or the challenge provider.
-No item is created in these pre-save states.
+
+These pre-save states create no item:
+
+- **`state: needs_user_action`**: A common challenge-page title, a Cloudflare interstitial in the page, or a visible Turnstile, reCAPTCHA or hCaptcha widget where no translator was detected.
+  `tab.challengeMarkers` names the visible widgets, also when one sits beside a translator, as in a login form on an article page.
+- **`state: loading`**: Page detection did not finish within the wait.
+
+They are observations based on page state, not a diagnosis of subscription rights or the challenge provider.
 
 If a CAPTCHA is visibly in progress or reported as active, defer that tab instead of starting or resubmitting a save.
-A helper beginning verification, an enabled save button, a detected translator or `inspect` reporting `ready` is insufficient to establish clearance: title-based detection can miss a challenge that retains the publication title.
+A helper beginning verification, an enabled save button, a detected translator or `inspect` reporting `ready` is insufficient to establish clearance: detection by title and known widgets can miss a challenge drawn some other way.
 Confirm that verification has finished from the page or the user, then inspect and resume the same tab.
 Complete any login or human-verification prompt in the paired browser, then retry `zotero-browser save --tab-id ID` on that same tab.
 The tool does not solve CAPTCHAs and does not import another browser profile's login session.
@@ -111,7 +116,7 @@ Do not treat a fresh profile's failure as proof that your ordinary authenticated
 - **`doi`**: The first DOI found in `citation_doi`, `prism.doi` or `dc.identifier*`, or `null`.
 - **`pdf`**: The `citation_pdf_url`, or `null`.
 - **`supplementary`**: Links to other documents whose text or path uses words publishers give supplementary files, such as "Supporting Information", `-sup-0001-`, `suppl_file`, `suppdata` or `mmc1`.
-- **`challengeMarkers`**: Names of challenge widgets present in the page: `cloudflare`, `recaptcha` or `hcaptcha`.
+- **`challengeMarkers`**: Names of visible challenge widgets in the page, or of a Cloudflare interstitial: `cloudflare`, `recaptcha` or `hcaptcha`.
 
 Each returned URL keeps only its origin and path, as tab listings do, because query strings can carry publisher access tokens.
 `hasQuery: true` marks a URL that was shortened, which can then no longer be fetched as returned.
@@ -119,18 +124,31 @@ A name keeps at most 50 values, the report at most 400 meta values and 50 links,
 
 The collector returns nothing else from the page: no body text, form values, storage or cookies.
 So a wrong tab ID, even of a mail or banking tab, exposes at most such meta tags and matching links.
-Supplementary candidates are a pattern match, not a verdict: a collapsed panel that loads its links on demand yields none, and an unrelated link can match, such as an author manuscript stored under the publisher's supplement path.
+Supplementary candidates are a pattern match, not a verdict: a collapsed panel that loads its links on demand yields none.
+An unrelated link can also match, such as an author manuscript stored under the publisher's supplement path.
 Compare them with the page itself before concluding that a paper has no supplementary files.
 `read` neither waits for the page nor clicks anything; its `tab.state` says whether the page was still loading.
 A browser PDF viewer or a page the browser protects from extensions fails with an error.
-`read` and `hide` need a Connector from the same commit; an older one answers them with a generic "Browser save failed" error, although nothing was saved.
+`read`, `find`, `hide` and `close` need a Connector from the same commit; an older one answers them with a generic "Browser save failed" error, although nothing was saved.
+
+## Searching page text
+
+`zotero-browser find --tab-id ID TEXT` counts a phrase in an open tab's text and returns short excerpts around it.
+It helps check whether a page mentions a supplementary item, such as "Movie S1", before concluding that the item is missing.
+
+- **Matching**: The phrase is 2 to 100 characters, matched without regard to case or runs of whitespace, as a substring rather than a word.
+- **Scope**: The top frame's text, including collapsed panels and other hidden elements, but not scripts, styles, frames or shadow DOM.
+- **Result**: `count` up to 1000, and at most ten `excerpts` of about 80 characters on each side of a match; `truncated: true` says not every match has an excerpt.
+
+Unlike `read`, `find` returns page text, limited to the neighbourhood of the caller's phrase.
+Use it on publication tabs; in a profile that also holds personal tabs, a wrong tab ID could reveal text around the phrase.
 
 ## Transport scope
 
 This transport is disabled until paired.
-It polls an authenticated loopback broker and only supports opening, inspecting, reading and focusing publication tabs, minimizing their windows, listing tabs and targets, and invoking save.
+It polls an authenticated loopback broker and only supports opening, inspecting, reading, searching, focusing and closing publication tabs, minimizing or closing their windows, listing tabs and targets, and invoking save.
 It neither exports cookies nor accepts arbitrary JavaScript commands.
-Reading runs one fixed collector in the tab, described in [Reading publication pages](#reading-publication-pages).
+Reading, searching and challenge detection run fixed functions in the tab, described in [Reading publication pages](#reading-publication-pages) and [Searching page text](#searching-page-text).
 After the final Zotero target lookup, the Connector rechecks the current tab and detection state before invoking save.
 A challenge or loading state appearing during that lookup preserves the tab and starts no save.
 Tab listings omit URL query strings and fragments.
@@ -213,6 +231,10 @@ Use `zotero-browser focus --tab-id ID` explicitly when a retained tab needs user
 The page stays loaded in the minimized window, so a later `focus` shows it as it was, including a challenge in progress.
 The result reports the window's `windowState`, and `ok: false` if the window did not minimize.
 Browsers can slow timers and rendering in minimized windows, which may delay detection on slow pages.
+
+`zotero-browser close --tab-id ID` closes that tab, and `--window` closes the whole window holding it, reporting how many tabs it had.
+Closing discards the page, including a challenge in progress, so close a retained tab only once its outcome is settled.
+Neither closes the browser's last window, because the Connector runs inside the browser and could not report the result.
 The Connector does not automatically focus failed tabs, solve CAPTCHAs, or control third-party challenge extensions.
 Such extensions are optional browser-environment components; page readiness determines whether saving proceeds.
 
@@ -225,6 +247,7 @@ zotero-browser --json save --url https://doi.org/10.1002/pola.11083 --target L4 
 zotero-browser --json focus --tab-id 42
 zotero-browser --json save --tab-id 42 --target L4
 zotero-browser --json hide --tab-id 42
+zotero-browser --json close --tab-id 42
 ```
 
 Use the actual target and tab IDs returned in your environment.
@@ -318,5 +341,6 @@ This starts an isolated Chromium profile, a cookie-protected fixture publisher, 
 It covers the Chromium build only; the Firefox build shares the bridge code but is not exercised by it.
 It runs the real translator and attachment pipeline, checks the uploaded bytes and repeat-save behavior, and verifies a PDF failure after metadata creation.
 It also checks empty translations, refused translator requests, translator fallback and the toolbar's unchanged behavior in those cases.
-It reads a fixture page with `read` and minimizes its window with `hide`; headless Chromium does not restore a minimized window on `focus`, so that is not checked.
+It reads and searches a fixture page, holds a save on a challenge page found in the DOM, closes a tab and a window, and minimizes a window with `hide`.
+Headless Chromium does not restore a minimized window on `focus`, so that is not checked.
 It does not write to your Zotero library.

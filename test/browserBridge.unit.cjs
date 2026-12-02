@@ -205,20 +205,35 @@ test('hide reports a window that stayed visible', async () => {
     assert.equal(result.ok,false);assert.equal(result.windowState,'normal');assert.match(result.error,/^Connector /);
 });
 
-// A minimal document for the in-page collector, which normally runs through scripting.executeScript.
-function fakeDocument({url='https://journal.example/doi/10.1002/adfm.202312345', meta=[], links=[], widgets=[]}) {
+// A minimal document for the in-page functions, which normally run through scripting.executeScript.
+// Widgets are {token, width, height, badge}; text nodes are {value, script}.
+function fakeDocument({url='https://journal.example/doi/10.1002/adfm.202312345', meta=[], links=[], widgets=[], interstitial=false, text=[]}) {
     const element=attributes=>({getAttribute:name=>attributes[name] ?? null});
-    return {URL:url, querySelectorAll(selector) {
+    return {URL:url, body:{}, querySelectorAll(selector) {
         if(selector.startsWith('meta'))return meta.map(([name,content])=>element({name,content}));
         if(selector==='a[href]')return links.map(([text,href])=>({...element({}),href,textContent:text}));
-        return [];
-    }, querySelector:selector=>widgets.some(w=>selector.includes(w)) ? {} : null};
+        return widgets.filter(w=>selector.includes(w.token)).map(w=>({style:{visibility:'visible',display:'block'},
+            getBoundingClientRect:()=>({width:w.width ?? 300,height:w.height ?? 80}),
+            closest:s=>w.badge && s.includes('grecaptcha-badge') ? {} : null}));
+    }, querySelector:selector=>interstitial && selector.includes('#challenge-running') ? {} : null,
+    createTreeWalker() {
+        const nodes=text.map(t=>({nodeValue:t.value,parentElement:{closest:s=>t.script && s.includes('script') ? {} : null}}));
+        let i=0;return {nextNode:()=>nodes[i++] || null};
+    }};
+}
+function tabPageContext(page) {
+    const c=backgroundContext();
+    // The in-page functions were compiled in this context, so this is the document they see.
+    c.document=fakeDocument(page);c.getComputedStyle=e=>e.style;c.NodeFilter={SHOW_TEXT:4};c.injected=[];
+    c.browser.scripting={executeScript:async({target,func,args=[]})=>{
+        c.injected.push({target,name:func.name});
+        return [{result:func(...args)}];
+    }};
+    return c;
 }
 
 test('read returns citation meta, DOI, PDF and supplementary links without query strings', async () => {
-    const c=backgroundContext();
-    // The collector was compiled in this context, so this is the document it sees.
-    c.document=fakeDocument({
+    const c=tabPageContext({
         meta:[['citation_title','Paper'],['citation_doi','10.1002/adfm.202312345'],['citation_pdf_url','https://journal.example/doi/pdf/10.1002/adfm.202312345?token=secret'],
             ['og:title','Not bibliographic'],...Array.from({length:60},(_,i)=>['citation_reference','Ref '+i])],
         links:[['adfm202312345-sup-0001-SuppMat.pdf','https://journal.example/action/downloadSupplement?doi=10.1002&file=sup-0001.pdf'],
@@ -226,14 +241,11 @@ test('read returns citation meta, DOI, PDF and supplementary links without query
             ['Supporting Information','https://journal.example/doi/10.1002/adfm.202312345#support-information-section'],
             ['Inbox (3)','https://mail.example/inbox?session=secret'],['Next article','https://journal.example/doi/10.1002/next'],
             ['Supporting info again','javascript:void(0)']],
-        widgets:['cf-turnstile']});
-    c.browser.scripting={executeScript:async({target,func,args})=>{
-        c.injected={target,name:func.name};
-        return [{result:func(...args)}];
-    }};
+        widgets:[{token:'cf-turnstile'}]});
     // Compare plain copies, since objects made inside the vm context have its own prototypes.
     const result=JSON.parse(JSON.stringify(await c.Zotero.BrowserBridge.execute({action:'read',tab_id:9})));
-    assert.equal(result.ok,true);assert.equal(c.injected.target.tabId,9);assert.equal(c.injected.name,'browserBridgeCollectPage');
+    assert.equal(result.ok,true);assert.ok(c.injected.every(i=>i.target.tabId===9));
+    assert.deepEqual(c.injected.map(i=>i.name),['browserBridgeCollectPage','browserBridgeFindChallenge']);
     assert.equal(c.calls.length,0);
     const page=result.page;
     assert.equal(page.doi,'10.1002/adfm.202312345');
@@ -252,6 +264,56 @@ test('read reports a page the browser does not let the extension read', async ()
     const c=backgroundContext();
     c.browser.scripting={executeScript:async()=>{throw Error('Cannot access contents of the page');}};
     await assert.rejects(c.Zotero.BrowserBridge.execute({action:'read',tab_id:9}),/^Error: Connector could not read this page/);
+});
+
+test('an interstitial challenge page needs the user even with a detected translator', async () => {
+    const c=tabPageContext({interstitial:true});
+    const inspected=await c.Zotero.BrowserBridge.execute({action:'inspect',tab_id:9});
+    assert.equal(inspected.tab.state,'needs_user_action');assert.deepEqual([...inspected.tab.challengeMarkers],['cloudflare']);
+    const saved=await c.Zotero.BrowserBridge.execute({action:'save',tab_id:9,ready_timeout:0.5});
+    assert.equal(saved.ok,false);assert.equal(saved.state,'needs_user_action');assert.equal(c.calls.length,0);
+});
+
+test('a visible CAPTCHA holds a page only when no translator was detected', async () => {
+    const beside=tabPageContext({widgets:[{token:'g-recaptcha'}]});
+    const article=await beside.Zotero.BrowserBridge.execute({action:'inspect',tab_id:9});
+    assert.equal(article.tab.state,'ready');assert.deepEqual([...article.tab.challengeMarkers],['recaptcha']);
+    const hidden=tabPageContext({widgets:[{token:'iframe[src*="recaptcha"]',badge:true},{token:'h-captcha',width:0,height:0}]});
+    hidden.Zotero.Connector_Browser.getTabInfo=()=>({translators:[],detectionDone:true});
+    const quiet=await hidden.Zotero.BrowserBridge.execute({action:'inspect',tab_id:9});
+    assert.equal(quiet.tab.state,'ready');assert.equal(quiet.tab.challengeMarkers,undefined);
+    const alone=tabPageContext({widgets:[{token:'h-captcha'}]});
+    alone.Zotero.Connector_Browser.getTabInfo=()=>({translators:[],detectionDone:true});
+    const blocked=await alone.Zotero.BrowserBridge.execute({action:'inspect',tab_id:9});
+    assert.equal(blocked.tab.state,'needs_user_action');assert.deepEqual([...blocked.tab.challengeMarkers],['hcaptcha']);
+});
+
+test('find counts a phrase in page text, including hidden panels, and returns short excerpts', async () => {
+    const c=tabPageContext({text:[{value:'Results are shown in '},{value:'Movie S1 and Movie S2.'},{value:'var movie = "Movie S1";',script:true},
+        ...Array.from({length:12},(_,i)=>({value:`Panel ${i} mentions movie s1 again.`}))]});
+    const result=JSON.parse(JSON.stringify(await c.Zotero.BrowserBridge.execute({action:'find',tab_id:9,text:'Movie  S1'})));
+    assert.equal(result.ok,true);assert.equal(result.count,13);assert.equal(result.excerpts.length,10);assert.equal(result.truncated,true);
+    assert.match(result.excerpts[0],/^Results are shown in Movie S1 and Movie S2\./);
+    assert.ok(result.excerpts.every(e=>e.length<=2+80*2+'movie s1'.length));
+    assert.ok(!JSON.stringify(result).includes('var movie'));
+});
+
+test('close removes a tab, or its window, but never the last window', async () => {
+    const c=backgroundContext();
+    const windows=[{id:2},{id:3}];c.windowTabs=[c.tab,{id:10}];
+    c.browser.windows={getAll:async()=>windows,remove:async id=>{c.removedWindow=id;}};
+    c.browser.tabs.query=async({windowId})=>windowId===2 ? c.windowTabs : [];
+    const tab=await c.Zotero.BrowserBridge.execute({action:'close',tab_id:9});
+    assert.equal(tab.ok,true);assert.equal(tab.tab.closed,true);assert.equal(c.removed,9);assert.equal(c.removedWindow,undefined);
+    const win=await c.Zotero.BrowserBridge.execute({action:'close',tab_id:9,window:true});
+    assert.equal(win.ok,true);assert.equal(c.removedWindow,2);assert.equal(win.window.tabCount,2);
+    windows.pop();c.removed=c.removedWindow=undefined;
+    await assert.rejects(c.Zotero.BrowserBridge.execute({action:'close',tab_id:9,window:true}),/last window/);
+    c.windowTabs=[c.tab];
+    await assert.rejects(c.Zotero.BrowserBridge.execute({action:'close',tab_id:9}),/last window/);
+    assert.equal(c.removed,undefined);assert.equal(c.removedWindow,undefined);
+    c.windowTabs=[c.tab,{id:10}];
+    assert.equal((await c.Zotero.BrowserBridge.execute({action:'close',tab_id:9})).ok,true);
 });
 
 test('batch defers multiple-item selectors before invoking a save', async () => {

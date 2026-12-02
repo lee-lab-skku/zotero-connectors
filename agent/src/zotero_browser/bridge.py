@@ -54,9 +54,9 @@ class Broker:
 
     def submit(self, data):
         action = data.get("action")
-        if action not in ("tabs", "targets", "open", "inspect", "read", "focus", "hide", "save"):
+        if action not in ("tabs", "targets", "open", "inspect", "read", "find", "focus", "hide", "close", "save"):
             raise BridgeError("Unknown browser action")
-        if action in ("open", "inspect", "read", "focus", "hide", "save"):
+        if action in ("open", "inspect", "read", "find", "focus", "hide", "close", "save"):
             url, tab = data.get("url"), data.get("tab_id")
             if (url is None) == (tab is None):
                 raise BridgeError("Provide exactly one URL or tab_id")
@@ -68,10 +68,18 @@ class Broker:
                     raise BridgeError("URL must be HTTP(S), without embedded credentials")
             elif type(tab) is not int or tab < 0:
                 raise BridgeError("tab_id must be a non-negative integer from browser tabs")
-            if action in ("inspect", "read", "focus", "hide") and url is not None:
+            if action in ("inspect", "read", "find", "focus", "hide", "close") and url is not None:
                 raise BridgeError(f"{action} requires an existing tab_id")
             if action == "open" and tab is not None:
                 raise BridgeError("open requires a URL")
+        if action == "find":
+            text = data.get("text")
+            if not isinstance(text, str) or not 2 <= len(text.strip()) <= 100:
+                raise BridgeError("find text must be 2 to 100 characters")
+        elif "text" in data:
+            raise BridgeError("text is only for find")
+        if "window" in data and (action != "close" or type(data["window"]) is not bool):
+            raise BridgeError("window must be boolean and is only for close")
         if "ready_timeout" in data:
             value = data["ready_timeout"]
             if type(value) not in (int, float) or not math.isfinite(value) or not 0.5 <= value <= 120:

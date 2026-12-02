@@ -117,6 +117,17 @@ class BrowserBridgeTests(unittest.TestCase):
                     broker.submit(request)
             self.assertEqual(broker.submit({"action": action, "tab_id": 4})["request"], {"action": action, "tab_id": 4})
 
+    def test_find_and_close_options(self):
+        broker = self.server.broker
+        for request in [{"action": "find", "tab_id": 1}, {"action": "find", "tab_id": 1, "text": " a "},
+                        {"action": "find", "tab_id": 1, "text": "x" * 101}, {"action": "find", "url": "https://example.org", "text": "abc"},
+                        {"action": "read", "tab_id": 1, "text": "abc"}, {"action": "close", "tab_id": 1, "window": "yes"},
+                        {"action": "focus", "tab_id": 1, "window": True}, {"action": "close", "url": "https://example.org"}]:
+            with self.assertRaises(BridgeError, msg=request):
+                broker.submit(request)
+        self.assertEqual(broker.submit({"action": "find", "tab_id": 2, "text": "Movie S1"})["request"]["text"], "Movie S1")
+        self.assertIs(broker.submit({"action": "close", "tab_id": 2, "window": True})["request"]["window"], True)
+
 
 class BrowserBatchTests(unittest.TestCase):
     def test_batch_defers_attention_without_focus_and_paces_saves(self):
@@ -249,3 +260,4 @@ class BrowserOptionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

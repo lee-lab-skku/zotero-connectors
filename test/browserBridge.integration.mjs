@@ -40,7 +40,12 @@ const fake=http.createServer(async(req,res)=>{
  const send=(x,status=200)=>{res.statusCode=status;res.end(JSON.stringify(x));};
  if(route.pathname==='/paper'){
   res.setHeader('Content-Type','text/html');res.setHeader('Set-Cookie','access=granted; Path=/; SameSite=Lax');
-  res.end(`<html><head><title>Browser bridge integration paper</title><meta name="citation_title" content="Browser bridge integration paper"><meta name="citation_author" content="Fixture Author"><meta name="citation_date" content="2026"><meta name="citation_journal_title" content="Bridge Test"><meta name="citation_pdf_url" content="${base}/paper.pdf"><meta name="citation_doi" content="10.5555/bridge.1"></head><body>Browser-only PDF<a href="${base}/suppl/paper-sup-0001.pdf?token=fixture-secret">paper-sup-0001-SuppMat.pdf</a><a href="${base}/next">Next article</a><a href="#supporting-information">Supporting Information</a><iframe src="${base}/frame"></iframe>${route.searchParams.has('late')?'<script>setTimeout(()=>{const d=document.createElement("div");d.id="late-ready";document.body.append(d);},1500)</script>':''}</body></html>`);return;
+  res.end(`<html><head><title>Browser bridge integration paper</title><meta name="citation_title" content="Browser bridge integration paper"><meta name="citation_author" content="Fixture Author"><meta name="citation_date" content="2026"><meta name="citation_journal_title" content="Bridge Test"><meta name="citation_pdf_url" content="${base}/paper.pdf"><meta name="citation_doi" content="10.5555/bridge.1"></head><body>Browser-only PDF<a href="${base}/suppl/paper-sup-0001.pdf?token=fixture-secret">paper-sup-0001-SuppMat.pdf</a><a href="${base}/next">Next article</a><a href="#supporting-information">Supporting Information</a><div style="display:none">Hidden panel describes Movie S1.</div><iframe src="${base}/frame"></iframe>${route.searchParams.has('late')?'<script>setTimeout(()=>{const d=document.createElement("div");d.id="late-ready";document.body.append(d);},1500)</script>':''}</body></html>`);return;
+ }
+ // A Cloudflare-style interstitial whose title and metadata look like the paper.
+ if(route.pathname==='/challenge'){
+  res.setHeader('Content-Type','text/html');
+  res.end('<html><head><title>Browser bridge integration paper</title><meta name="citation_title" content="Browser bridge integration paper"></head><body><div id="challenge-running">Checking your browser</div></body></html>');return;
  }
  // A citation export answers RIS, or an HTML error page when the publisher refuses it.
  if(route.pathname==='/citation'){
@@ -154,6 +159,31 @@ try{
  assert.deepEqual(pageInfo.supplementary,[{text:'paper-sup-0001-SuppMat.pdf',url:base+'/suppl/paper-sup-0001.pdf',hasQuery:true}]);
  assert.deepEqual(pageInfo.challengeMarkers,[]);assert.ok(!JSON.stringify(read).includes('fixture-secret'));
  console.log('PASS: read returns citation meta, DOI, PDF and supplementary candidates without query strings');
+ const found=await cli(['find','--tab-id',String(opened.data.result.tab.id),'movie s1']);
+ assert.equal(found.ok,true,JSON.stringify(found));assert.equal(found.data.result.count,1);
+ assert.equal(found.data.result.excerpts.length,1);assert.match(found.data.result.excerpts[0],/^….*Supporting Information Hidden panel describes Movie S1\.$/);
+ console.log('PASS: find counts a phrase in hidden page text and returns its excerpt');
+ // An interstitial holds the save by its DOM even though its title looks like the paper.
+ const savesBefore=saves.length;
+ const challengePage=await browser.newPage();await challengePage.goto(base+'/challenge');
+ const challengeID=await worker.evaluate(async base=>(await browser.tabs.query({})).find(t=>t.url===base+'/challenge').id,base);
+ const challenged=await cli(['inspect','--tab-id',String(challengeID)]);
+ assert.equal(challenged.data.result.tab.state,'needs_user_action',JSON.stringify(challenged));
+ assert.deepEqual(challenged.data.result.tab.challengeMarkers,['cloudflare']);
+ const held=await cli(['save','--tab-id',String(challengeID),'--target','L4','--ready-timeout','1','--timeout','30']);
+ assert.equal(held.ok,false);assert.equal(held.data.result.state,'needs_user_action');assert.equal(saves.length,savesBefore);
+ const closedTab=await cli(['close','--tab-id',String(challengeID)]);
+ assert.equal(closedTab.ok,true,JSON.stringify(closedTab));assert.equal(closedTab.data.result.tab.closed,true);
+ assert.equal(await worker.evaluate(async id=>(await browser.tabs.query({})).some(t=>t.id===id),challengeID),false);
+ console.log('PASS: a challenge page found in the DOM holds the save, and close removes its tab');
+ const windowTab=await worker.evaluate(async url=>{const w=await browser.windows.create({url});
+  for(let n=0;n<100;n++){const t=await browser.tabs.get(w.tabs[0].id);if(t.url===url)return t.id;await new Promise(r=>setTimeout(r,100));}
+  throw Error('window did not load');},base+'/paper?window=1');
+ const windowsBefore=await worker.evaluate(async()=>(await browser.windows.getAll()).length);
+ const closedWindow=await cli(['close','--tab-id',String(windowTab),'--window']);
+ assert.equal(closedWindow.ok,true,JSON.stringify(closedWindow));assert.deepEqual(closedWindow.data.result.window,{closed:true,tabCount:1});
+ assert.equal(await worker.evaluate(async()=>(await browser.windows.getAll()).length),windowsBefore-1);
+ console.log('PASS: close --window removes the window holding a tab');
  const fromURL=await cli(['save','--url',base+'/paper?save=1','--target','L4','--timeout','30']);
  assert.equal(fromURL.ok,true);assert.equal(saves.length,4);assert.equal(uploads.length,3);
  // New background tabs must not replace the active tab, and close only on success.

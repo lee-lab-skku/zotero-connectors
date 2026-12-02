@@ -1,9 +1,11 @@
 /* Local, opt-in CLI transport. Saving itself uses the normal toolbar action. */
 
-// Runs inside the publication tab through scripting.executeScript, so it must
-// stay self-contained. It collects only bibliographic meta tags, links that
-// look like supplementary material, and challenge widgets by name: never body
-// text, form values or storage, so a mistaken tab ID cannot export a page.
+// The functions below run inside a publication tab through
+// scripting.executeScript, so each must stay self-contained.
+
+// Collects only bibliographic meta tags and links that look like supplementary
+// material: never body text, form values or storage, so a mistaken tab ID
+// cannot export a page.
 function browserBridgeCollectPage(limits) {
 	const clip = value => String(value || '').replace(/\s+/g, ' ').trim().slice(0, limits.text);
 	const meta = [], perName = {};
@@ -40,13 +42,52 @@ function browserBridgeCollectPage(limits) {
 		seen.add(href);
 		links.push({text, href});
 	}
+	return {meta, links, truncated};
+}
+
+// Names visible challenge widgets, and reports a Cloudflare interstitial page.
+// Hidden widgets, such as reCAPTCHA's invisible badge on ordinary pages, do not
+// count, because they ask nothing of the user.
+function browserBridgeFindChallenge() {
+	const visible = (element) => {
+		const box = element.getBoundingClientRect();
+		const style = getComputedStyle(element);
+		return box.width >= 60 && box.height >= 40 && style.visibility !== 'hidden' && style.display !== 'none';
+	};
 	const widgets = {
-		cloudflare: '#challenge-form, #challenge-running, .cf-turnstile, iframe[src*="challenges.cloudflare.com"]',
+		cloudflare: '.cf-turnstile, iframe[src*="challenges.cloudflare.com"]',
 		recaptcha: '.g-recaptcha, iframe[src*="recaptcha"]',
 		hcaptcha: '.h-captcha, iframe[src*="hcaptcha"]'
 	};
-	const challengeMarkers = Object.keys(widgets).filter(name => document.querySelector(widgets[name]));
-	return {meta, links, challengeMarkers, truncated};
+	const markers = Object.keys(widgets).filter(name => [...document.querySelectorAll(widgets[name])]
+		.some(element => !element.closest('.grecaptcha-badge') && visible(element)));
+	const page = !!document.querySelector('#challenge-form, #challenge-running, #challenge-stage, #cf-challenge-running');
+	if (page && !markers.includes('cloudflare')) markers.unshift('cloudflare');
+	return {page, markers};
+}
+
+// Counts case-insensitive occurrences of a caller's phrase in the page text,
+// including collapsed panels, and returns only short excerpts around them.
+function browserBridgeFindText(query, limits) {
+	const parts = [];
+	const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+	for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+		if (!node.parentElement?.closest('script, style, noscript, template')) parts.push(node.nodeValue);
+	}
+	const text = parts.join(' ').replace(/\s+/g, ' ');
+	const haystack = text.toLowerCase();
+	const needle = query.replace(/\s+/g, ' ').trim().toLowerCase();
+	const excerpts = [];
+	let count = 0;
+	for (let at = haystack.indexOf(needle); at >= 0 && count < limits.count; at = haystack.indexOf(needle, at + needle.length)) {
+		count++;
+		if (excerpts.length < limits.excerpts) {
+			const start = Math.max(0, at - limits.context);
+			const end = Math.min(text.length, at + needle.length + limits.context);
+			excerpts.push((start > 0 ? '…' : '') + text.slice(start, end).trim() + (end < text.length ? '…' : ''));
+		}
+	}
+	return {count, excerpts, truncated: count > excerpts.length};
 }
 
 Zotero.BrowserBridge = new class {
@@ -70,6 +111,8 @@ Zotero.BrowserBridge = new class {
 		}
 	}
 
+	FIND_LIMITS = {excerpts: 10, context: 80, count: 1000};
+
 	_pageReport(raw) {
 		const citation = {};
 		for (const [name, value] of raw.meta) {
@@ -90,8 +133,7 @@ Zotero.BrowserBridge = new class {
 			const url = this._safeURL(link.href);
 			if (url) supplementary.push({text: link.text, ...url});
 		}
-		return {citation, doi, pdf: pdf ? this._safeURL(pdf[1]) : null, supplementary,
-			challengeMarkers: raw.challengeMarkers, truncated: !!raw.truncated};
+		return {citation, doi, pdf: pdf ? this._safeURL(pdf[1]) : null, supplementary, truncated: !!raw.truncated};
 	}
 
 	async request(config, path, data) {
@@ -112,6 +154,36 @@ Zotero.BrowserBridge = new class {
 		return { id: tab.id, title: tab.title, url: url.origin + url.pathname,
 			state: challenge ? 'needs_user_action' : (tab.status === 'complete' && (info.detectionDone || info.isPDF || info.uninjectable) ? 'ready' : 'loading'),
 			translators: (info.translators || []).map(t => t.label), isPDF: !!info.isPDF };
+	}
+
+	// Adds the page's own challenge widgets to the title check. A widget beside a
+	// detected translator, such as a login form's CAPTCHA on an article page, is
+	// reported but does not hold the save; an interstitial page always does.
+	async _pageState(tab) {
+		const page = this._tabStatus(tab);
+		if (page.state === 'needs_user_action' || page.isPDF) return page;
+		let found;
+		try {
+			found = (await browser.scripting.executeScript({target: {tabId: tab.id}, func: browserBridgeFindChallenge}))?.[0]?.result;
+		}
+		catch (_) {
+			return page;
+		}
+		if (!found) return page;
+		if (found.markers.length) page.challengeMarkers = found.markers;
+		if (found.page || (found.markers.length && !page.translators.length)) page.state = 'needs_user_action';
+		return page;
+	}
+
+	async _inject(tab, func, args = []) {
+		try {
+			const result = (await browser.scripting.executeScript({target: {tabId: tab.id}, func, args}))?.[0]?.result;
+			if (result) return result;
+		}
+		catch (_) {
+			// For example a browser PDF viewer or a page the browser protects.
+		}
+		throw new Error('Connector could not read this page; inspect the tab in the browser');
 	}
 
 	async _openOrGet(request, context) {
@@ -135,7 +207,8 @@ Zotero.BrowserBridge = new class {
 		for (let n = 0; n < Math.ceil(seconds * 4); n++) {
 			tab = await browser.tabs.get(tab.id);
 			if (/^https?:/.test(tab.url)) {
-				const page = this._tabStatus(tab);
+				let page = this._tabStatus(tab);
+				if (page.state === 'ready') page = await this._pageState(tab);
 				// An empty detection callback can precede late metadata or a frame's
 				// translator. Page readiness alone is insufficient for a PDF save.
 				if (page.state === 'ready' && (!needsTranslator || page.isPDF || page.translators.length)) return tab;
@@ -212,29 +285,44 @@ Zotero.BrowserBridge = new class {
 			return {ok: window.state === 'minimized', tab: this._tabStatus(tab), windowState: window.state,
 				...(window.state === 'minimized' ? {} : {error: 'Connector could not minimize the window holding this tab'})};
 		}
+		if (request.action === 'close') {
+			const tab = await browser.tabs.get(request.tab_id);
+			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
+			const page = this._tabStatus(tab);
+			// The Connector runs inside this browser: closing its last window
+			// would quit it before the result reaches the broker.
+			const windows = await browser.windows.getAll({windowTypes: ['normal']});
+			const windowTabs = await browser.tabs.query({windowId: tab.windowId});
+			if (windows.length < 2 && (request.window || windowTabs.length < 2)) {
+				throw new Error('Connector will not close the browser\'s last window; close it in the browser');
+			}
+			if (request.window) {
+				await browser.windows.remove(tab.windowId);
+				return {ok: true, tab: {...page, closed: true}, window: {closed: true, tabCount: windowTabs.length}};
+			}
+			await browser.tabs.remove(tab.id);
+			return {ok: true, tab: {...page, closed: true}};
+		}
 		if (request.action === 'inspect') {
 			const tab = await browser.tabs.get(request.tab_id);
 			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
-			return {ok: true, tab: this._tabStatus(tab)};
+			return {ok: true, tab: await this._pageState(tab)};
 		}
 		if (request.action === 'read') {
 			const tab = await browser.tabs.get(request.tab_id);
 			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
-			let injected;
-			try {
-				injected = await browser.scripting.executeScript({target: {tabId: tab.id},
-					func: browserBridgeCollectPage, args: [this.PAGE_LIMITS]});
-			}
-			catch (_) {
-				// For example a browser PDF viewer or a page the browser protects.
-				throw new Error('Connector could not read this page; inspect the tab in the browser');
-			}
-			const raw = injected?.[0]?.result;
-			if (!raw) throw new Error('Connector could not read this page; inspect the tab in the browser');
-			return {ok: true, tab: this._tabStatus(tab), page: this._pageReport(raw)};
+			const raw = await this._inject(tab, browserBridgeCollectPage, [this.PAGE_LIMITS]);
+			const challenge = await this._inject(tab, browserBridgeFindChallenge);
+			return {ok: true, tab: this._tabStatus(tab), page: {...this._pageReport(raw), challengeMarkers: challenge.markers}};
+		}
+		if (request.action === 'find') {
+			const tab = await browser.tabs.get(request.tab_id);
+			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
+			const found = await this._inject(tab, browserBridgeFindText, [request.text, this.FIND_LIMITS]);
+			return {ok: true, tab: this._tabStatus(tab), query: request.text, ...found};
 		}
 		if (request.action === 'open') {
-			return {ok: true, tab: this._tabStatus(await this._openOrGet(request, context))};
+			return {ok: true, tab: await this._pageState(await this._openOrGet(request, context))};
 		}
 		if (!await Zotero.Connector.checkIsOnline()) {
 			throw new Error('Open Zotero desktop before using browser CLI saving');
@@ -243,7 +331,7 @@ Zotero.BrowserBridge = new class {
 		const target = selected.id ? `C${selected.id}` : `L${selected.libraryID}`;
 		if (request.action === 'targets') {
 			return { ok: true, selected: target, libraryID: selected.libraryID,
-				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout', 'hide', 'read'] };
+				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout', 'hide', 'read', 'find', 'close', 'dom_challenge'] };
 		}
 		if (request.action !== 'save') throw new Error('Connector does not support this browser action; update and reload it');
 		if (request.target && request.target !== target) {
@@ -270,7 +358,7 @@ Zotero.BrowserBridge = new class {
 		const beforeTarget = beforeSave.id ? `C${beforeSave.id}` : `L${beforeSave.libraryID}`;
 		tab = await browser.tabs.get(tab.id);
 		if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
-		const page = this._tabStatus(tab);
+		const page = await this._pageState(tab);
 		context.savedURL = tab.url;
 		if (beforeTarget !== target) {
 			return {ok:false,tab:page,error:'Zotero target changed while the publication loaded; no save was started'};

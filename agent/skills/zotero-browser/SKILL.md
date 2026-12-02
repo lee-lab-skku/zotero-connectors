@@ -1,6 +1,6 @@
 ---
 name: zotero-browser
-description: Save publications into Zotero through the user's own browser with a paired Zotero Connector fork and the `zotero-browser` command - open or reuse a publication tab, run the Connector's toolbar save with the browser's logins, translators and PDF download, batch new papers, move saves to a library or collection, and recover job results. Also reads a tab's citation metadata and supplementary-file links through the browser session. Use when a paper or its PDF should be saved through the browser rather than fetched directly, or when `zotero-browser` reports bridge, pairing, CAPTCHA or receipt states.
+description: Save publications into Zotero through the user's own browser with a paired Zotero Connector fork and the `zotero-browser` command - open or reuse a publication tab, run the Connector's toolbar save with the browser's logins, translators and PDF download, batch new papers, move saves to a library or collection, and recover job results. Also reads a tab's citation metadata and supplementary-file links, searches its text, and hides or closes the browser's windows and tabs. Use when a paper or its PDF should be saved through the browser rather than fetched directly, or when `zotero-browser` reports bridge, pairing, CAPTCHA or receipt states.
 ---
 
 # Saving to Zotero through the browser Connector
@@ -94,8 +94,8 @@ These states create no item:
 
 - **`state: loading` with `waitingFor: translator`**: Detection expired, which may mean a slow or unsupported page.
   It is not evidence of a CAPTCHA or of a need for user action.
-- **`state: needs_user_action`**: The page title looks like a challenge page, such as a CAPTCHA.
-  This is a title heuristic, not a diagnosis of access rights or the challenge provider.
+- **`state: needs_user_action`**: The page title looks like a challenge page, or the page shows a Cloudflare interstitial or a visible CAPTCHA widget with no translator detected.
+  `tab.challengeMarkers` names the widgets; this is a heuristic, not a diagnosis of access rights.
 - **`state: no_items`**: The save started, but the translator returned no items, so nothing reached Zotero.
   The page may not have finished filling in; `inspect` the same tab and save it again with `--tab-id` once it has settled.
 - **`state: translator_failed`**: The translator failed, and a PDF save does not fall back to a webpage item, so nothing reached Zotero.
@@ -106,7 +106,16 @@ If a CAPTCHA is visibly in progress or reported as active, defer that tab and do
 A helper starting work, an enabled save button, a detected translator, or `inspect` reporting `ready` does not show that the challenge cleared.
 Confirm clearance from the page itself or from the user, then inspect and resume the same tab; a fixed delay is not confirmation.
 The tool does not solve CAPTCHAs, and CAPTCHA extensions are optional parts of the browser environment.
-When the browser is kept minimized, `focus` shows the tab to the user, and `zotero-browser --json hide --tab-id ID` minimizes its window again once the user is done.
+
+## Showing, hiding and closing tabs
+
+Handle the browser's windows and tabs with these commands:
+
+- **Showing**: `focus --tab-id ID` brings a tab and its window to the front, for the user to act on.
+- **Hiding**: `hide --tab-id ID` minimizes the window again once the user is done; the page stays loaded.
+- **Closing**: `close --tab-id ID` closes a tab, and `--window` closes the whole window holding it.
+  Close only tabs this work opened or the user asked to close, after their outcome is settled, because closing discards the page.
+  Neither closes the browser's last window.
 
 ## Reading a publication page
 
@@ -123,6 +132,10 @@ Use `read` where direct requests to the publisher are refused, and keep its limi
   Do not conclude that a paper has no supplementary files from an empty list; check the page or ask the user.
 - **No waiting**: `read` reads the page as it is; if `tab.state` is `loading`, read it again later.
 - **Nothing else**: It returns no body text and does not click, download or attach anything.
+
+`zotero-browser --json find --tab-id ID TEXT` counts a phrase in the tab's text, including collapsed panels, and returns up to ten short excerpts.
+Use it to look for mentions such as "Movie S1" before judging that a supplementary item is missing.
+It matches substrings in the top frame only, and unlike `read` it returns page text, so use it on publication tabs only.
 
 ## Saving a batch
 

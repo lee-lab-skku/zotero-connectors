@@ -345,6 +345,14 @@ if [[ $BUILD_BROWSER_EXT == 1 ]]; then
 	pushd $BUILD_DIR/manifestv3 > /dev/null
 	cat manifest.json | jq '. |= del(.applications)' > manifest.json-tmp
 	mv manifest.json-tmp manifest.json
+	# Fork: a fixed public key gives debug builds one extension ID wherever they are
+	# loaded from, so a new checkout path keeps the Connector's storage and Browser CLI
+	# pairing. Unpacked loading needs no private key, and none is kept.
+	if [ ! -z $DEBUG ]; then
+		DEV_EXTENSION_KEY="MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxblQSoq+f+HpcbfcbAuD5P6UNigxktyUBHNdBKYkoPn2XqQ3xwxOtkSxS/9E4M60eraNG89J6VMhmJj607wbXjMgFrE5PD8QNnGu7CCgNst26ooDS9qL/MGNdR7L3k9+5pvRCVzxxmF+s7SXsRErdnFWKF04YSH3SPua2/Hbn2wHfApUmMU649HCZSLKms7q1Dx6A4oz4jFAVyIa/yJc+lxgbFkH6mtmPUSKYL1r5vJv94GOZpEp8bSKoX4GnfgMS39EclQjXlmfKAF9hvvuH6gxIHrr8hnLSaKO6xxoptp7d1eZXM3D+X5g3NRRtu1R55z+OAe+6KCsQ99T0uBgjQIDAQAB"
+		cat manifest.json | jq --arg key "$DEV_EXTENSION_KEY" '.key = $key' > manifest.json-tmp
+		mv manifest.json-tmp manifest.json
+	fi
 	popd > /dev/null
 	
 	# Safari WebExtension modifications

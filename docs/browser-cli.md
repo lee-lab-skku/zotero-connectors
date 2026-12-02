@@ -66,8 +66,10 @@ These requirements apply to it:
 The development extension and the official Connector have the same name and must not run at the same time:
 
 - **Chrome and Edge**: Disable the official Connector rather than removing it, and tell the two apart by the loaded path and the Browser CLI preference.
-  An unpacked extension's ID follows its load path, so loading it from another path starts with empty storage.
-  Pair it again and restart the broker, which accepts only the first extension client that polls it.
+  `./build.sh -d` gives the Chromium build a fixed key, so the extension has the ID `iglbjbeabopebgeagfmhjfllmohoifdd` wherever it is loaded from and keeps its storage and pairing.
+  A build without `-d` has no key, and its ID follows its load path, so loading it from another path starts with empty storage.
+  Pair such a build again and restart the broker, which accepts only the first extension client that polls it.
+  Debug builds before this key had path-based IDs, so the first keyed build loads as a new extension: resolve unfinished saves first, then set its preferences and pairing again.
 - **Firefox**: The build keeps the official add-on ID `zotero@chnm.gmu.edu`, so it replaces the official Connector rather than running beside it.
   A temporary add-on is removed when Firefox restarts.
   A permanent install in release Firefox needs a separately signed build with its own add-on ID, which this repository does not provide.

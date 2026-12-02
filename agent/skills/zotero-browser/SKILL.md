@@ -1,6 +1,6 @@
 ---
 name: zotero-browser
-description: Save publications into Zotero through the user's own browser with a paired Zotero Connector fork and the `zotero-browser` command - open or reuse a publication tab, run the Connector's toolbar save with the browser's logins, translators and PDF download, batch new papers, move saves to a library or collection, and recover job results. Use when a paper or its PDF should be saved through the browser rather than fetched directly, or when `zotero-browser` reports bridge, pairing, CAPTCHA or receipt states.
+description: Save publications into Zotero through the user's own browser with a paired Zotero Connector fork and the `zotero-browser` command - open or reuse a publication tab, run the Connector's toolbar save with the browser's logins, translators and PDF download, batch new papers, move saves to a library or collection, and recover job results. Also reads a tab's citation metadata and supplementary-file links through the browser session. Use when a paper or its PDF should be saved through the browser rather than fetched directly, or when `zotero-browser` reports bridge, pairing, CAPTCHA or receipt states.
 ---
 
 # Saving to Zotero through the browser Connector
@@ -107,6 +107,22 @@ A helper starting work, an enabled save button, a detected translator, or `inspe
 Confirm clearance from the page itself or from the user, then inspect and resume the same tab; a fixed delay is not confirmation.
 The tool does not solve CAPTCHAs, and CAPTCHA extensions are optional parts of the browser environment.
 When the browser is kept minimized, `focus` shows the tab to the user, and `zotero-browser --json hide --tab-id ID` minimizes its window again once the user is done.
+
+## Reading a publication page
+
+`zotero-browser --json read --tab-id ID` reports what an open tab's top frame says about the paper, with the browser's session:
+
+- **Bibliographic fields**: `citation` holds the `citation_*` meta values by name, and `doi` and `pdf` are taken from them.
+- **Supplementary candidates**: `supplementary` lists links whose text or path looks like a supplementary file, with their text.
+- **Challenge widgets**: `challengeMarkers` names Cloudflare, reCAPTCHA or hCaptcha widgets present in the page.
+
+Returned URLs lose their query strings, and `hasQuery: true` marks one that did, so it cannot be fetched as returned.
+Use `read` where direct requests to the publisher are refused, and keep its limits in mind:
+
+- **Candidates only**: A link can match by its words alone, and a collapsed panel that loads on demand yields none.
+  Do not conclude that a paper has no supplementary files from an empty list; check the page or ask the user.
+- **No waiting**: `read` reads the page as it is; if `tab.state` is `loading`, read it again later.
+- **Nothing else**: It returns no body text and does not click, download or attach anything.
 
 ## Saving a batch
 

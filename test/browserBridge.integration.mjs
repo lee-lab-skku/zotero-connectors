@@ -40,7 +40,7 @@ const fake=http.createServer(async(req,res)=>{
  const send=(x,status=200)=>{res.statusCode=status;res.end(JSON.stringify(x));};
  if(route.pathname==='/paper'){
   res.setHeader('Content-Type','text/html');res.setHeader('Set-Cookie','access=granted; Path=/; SameSite=Lax');
-  res.end(`<html><head><title>Browser bridge integration paper</title><meta name="citation_title" content="Browser bridge integration paper"><meta name="citation_author" content="Fixture Author"><meta name="citation_date" content="2026"><meta name="citation_journal_title" content="Bridge Test"><meta name="citation_pdf_url" content="${base}/paper.pdf"></head><body>Browser-only PDF<iframe src="${base}/frame"></iframe>${route.searchParams.has('late')?'<script>setTimeout(()=>{const d=document.createElement("div");d.id="late-ready";document.body.append(d);},1500)</script>':''}</body></html>`);return;
+  res.end(`<html><head><title>Browser bridge integration paper</title><meta name="citation_title" content="Browser bridge integration paper"><meta name="citation_author" content="Fixture Author"><meta name="citation_date" content="2026"><meta name="citation_journal_title" content="Bridge Test"><meta name="citation_pdf_url" content="${base}/paper.pdf"><meta name="citation_doi" content="10.5555/bridge.1"></head><body>Browser-only PDF<a href="${base}/suppl/paper-sup-0001.pdf?token=fixture-secret">paper-sup-0001-SuppMat.pdf</a><a href="${base}/next">Next article</a><iframe src="${base}/frame"></iframe>${route.searchParams.has('late')?'<script>setTimeout(()=>{const d=document.createElement("div");d.id="late-ready";document.body.append(d);},1500)</script>':''}</body></html>`);return;
  }
  // A citation export answers RIS, or an HTML error page when the publisher refuses it.
  if(route.pathname==='/citation'){
@@ -146,6 +146,14 @@ try{
  assert.equal(opened.ok,true);assert.equal(opened.data.result.tab.state,'ready');
  const inspected=await cli(['inspect','--tab-id',String(opened.data.result.tab.id)]);
  assert.equal(inspected.ok,true);assert.equal(inspected.data.result.tab.state,'ready');
+ // Reading returns fixed bibliographic fields from the real DOM, without query strings.
+ const read=await cli(['read','--tab-id',String(opened.data.result.tab.id)]);
+ assert.equal(read.ok,true,JSON.stringify(read));const pageInfo=read.data.result.page;
+ assert.equal(pageInfo.doi,'10.5555/bridge.1');assert.deepEqual(pageInfo.pdf,{url:base+'/paper.pdf',hasQuery:false});
+ assert.deepEqual(pageInfo.citation.citation_title,['Browser bridge integration paper']);
+ assert.deepEqual(pageInfo.supplementary,[{text:'paper-sup-0001-SuppMat.pdf',url:base+'/suppl/paper-sup-0001.pdf',hasQuery:true}]);
+ assert.deepEqual(pageInfo.challengeMarkers,[]);assert.ok(!JSON.stringify(read).includes('fixture-secret'));
+ console.log('PASS: read returns citation meta, DOI, PDF and supplementary candidates without query strings');
  const fromURL=await cli(['save','--url',base+'/paper?save=1','--target','L4','--timeout','30']);
  assert.equal(fromURL.ok,true);assert.equal(saves.length,4);assert.equal(uploads.length,3);
  // New background tabs must not replace the active tab, and close only on success.

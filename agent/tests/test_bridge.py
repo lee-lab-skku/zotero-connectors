@@ -108,9 +108,9 @@ class BrowserBridgeTests(unittest.TestCase):
         self.assertTrue(broker.get(job["id"])["result"]["tab"]["closed"])
         self.assertEqual(broker.submit({"action": "focus", "tab_id": 1})["request"]["tab_id"], 1)
 
-    def test_hide_requires_an_existing_tab(self):
+    def test_read_and_hide_require_an_existing_tab(self):
         broker = self.server.broker
-        for action in ("hide",):
+        for action in ("read", "hide"):
             for request in [{"action": action}, {"action": action, "url": "https://example.org"},
                             {"action": action, "tab_id": 1, "background": True}]:
                 with self.assertRaises(BridgeError):

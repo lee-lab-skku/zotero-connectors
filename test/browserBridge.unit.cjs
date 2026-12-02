@@ -205,6 +205,54 @@ test('hide reports a window that stayed visible', async () => {
     assert.equal(result.ok,false);assert.equal(result.windowState,'normal');assert.match(result.error,/^Connector /);
 });
 
+// A minimal document for the in-page collector, which normally runs through scripting.executeScript.
+function fakeDocument({meta=[], links=[], widgets=[]}) {
+    const element=attributes=>({getAttribute:name=>attributes[name] ?? null});
+    return {querySelectorAll(selector) {
+        if(selector.startsWith('meta'))return meta.map(([name,content])=>element({name,content}));
+        if(selector==='a[href]')return links.map(([text,href])=>({...element({}),href,textContent:text}));
+        return [];
+    }, querySelector:selector=>widgets.some(w=>selector.includes(w)) ? {} : null};
+}
+
+test('read returns citation meta, DOI, PDF and supplementary links without query strings', async () => {
+    const c=backgroundContext();
+    // The collector was compiled in this context, so this is the document it sees.
+    c.document=fakeDocument({
+        meta:[['citation_title','Paper'],['citation_doi','10.1002/adfm.202312345'],['citation_pdf_url','https://journal.example/doi/pdf/10.1002/adfm.202312345?token=secret'],
+            ['og:title','Not bibliographic'],...Array.from({length:60},(_,i)=>['citation_reference','Ref '+i])],
+        links:[['adfm202312345-sup-0001-SuppMat.pdf','https://journal.example/action/downloadSupplement?doi=10.1002&file=sup-0001.pdf'],
+            ['Supplementary information PDF','https://journal.example/suppdata/d0/py/d0py1.pdf'],
+            ['Inbox (3)','https://mail.example/inbox?session=secret'],['Next article','https://journal.example/doi/10.1002/next'],
+            ['Supporting info again','javascript:void(0)']],
+        widgets:['cf-turnstile']});
+    c.browser.scripting={executeScript:async({target,func,args})=>{
+        c.injected={target,name:func.name};
+        return [{result:func(...args)}];
+    }};
+    // Compare plain copies, since objects made inside the vm context have its own prototypes.
+    const result=JSON.parse(JSON.stringify(await c.Zotero.BrowserBridge.execute({action:'read',tab_id:9})));
+    assert.equal(result.ok,true);assert.equal(c.injected.target.tabId,9);assert.equal(c.injected.name,'browserBridgeCollectPage');
+    assert.equal(c.calls.length,0);
+    const page=result.page;
+    assert.equal(page.doi,'10.1002/adfm.202312345');
+    assert.deepEqual(page.pdf,{url:'https://journal.example/doi/pdf/10.1002/adfm.202312345',hasQuery:true});
+    assert.deepEqual(page.citation.citation_pdf_url,['https://journal.example/doi/pdf/10.1002/adfm.202312345']);
+    assert.equal(page.citation['og:title'],undefined);
+    assert.equal(page.citation.citation_reference.length,50);assert.equal(page.truncated,true);
+    assert.deepEqual(page.supplementary.map(s=>[s.text,s.url,s.hasQuery]),[
+        ['adfm202312345-sup-0001-SuppMat.pdf','https://journal.example/action/downloadSupplement',true],
+        ['Supplementary information PDF','https://journal.example/suppdata/d0/py/d0py1.pdf',false]]);
+    assert.deepEqual(page.challengeMarkers,['cloudflare']);
+    assert.ok(!JSON.stringify(result).includes('secret'));
+});
+
+test('read reports a page the browser does not let the extension read', async () => {
+    const c=backgroundContext();
+    c.browser.scripting={executeScript:async()=>{throw Error('Cannot access contents of the page');}};
+    await assert.rejects(c.Zotero.BrowserBridge.execute({action:'read',tab_id:9}),/^Error: Connector could not read this page/);
+});
+
 test('batch defers multiple-item selectors before invoking a save', async () => {
     const c=backgroundContext();
     c.Zotero.Connector_Browser.getTabInfo=()=>({detectionDone:true,translators:[{label:'Search results',itemType:'multiple'}]});

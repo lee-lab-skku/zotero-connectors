@@ -1,5 +1,96 @@
 /* Local, opt-in CLI transport. Saving itself uses the normal toolbar action. */
+
+// Runs inside the publication tab through scripting.executeScript, so it must
+// stay self-contained. It collects only bibliographic meta tags, links that
+// look like supplementary material, and challenge widgets by name: never body
+// text, form values or storage, so a mistaken tab ID cannot export a page.
+function browserBridgeCollectPage(limits) {
+	const clip = value => String(value || '').replace(/\s+/g, ' ').trim().slice(0, limits.text);
+	const meta = [], perName = {};
+	let truncated = false;
+	for (const element of document.querySelectorAll('meta[name], meta[property]')) {
+		const name = (element.getAttribute('name') || element.getAttribute('property')).trim().toLowerCase();
+		if (!/^(citation_|dc\.identifier|prism\.doi$)/.test(name)) continue;
+		perName[name] = (perName[name] || 0) + 1;
+		if (perName[name] > limits.perName || meta.length >= limits.meta) {
+			truncated = true;
+			continue;
+		}
+		meta.push([name, clip(element.getAttribute('content'))]);
+	}
+	const supplementary = new RegExp(limits.supplementary, 'i');
+	const links = [], seen = new Set();
+	for (const anchor of document.querySelectorAll('a[href]')) {
+		const href = anchor.href;
+		if (!/^https?:/i.test(href) || seen.has(href)) continue;
+		const text = clip(anchor.textContent || anchor.getAttribute('aria-label') || anchor.title);
+		let path = href;
+		try {
+			path = decodeURIComponent(new URL(href).pathname);
+		}
+		catch (_) {}
+		if (!supplementary.test(text) && !supplementary.test(path)) continue;
+		if (links.length >= limits.links) {
+			truncated = true;
+			break;
+		}
+		seen.add(href);
+		links.push({text, href});
+	}
+	const widgets = {
+		cloudflare: '#challenge-form, #challenge-running, .cf-turnstile, iframe[src*="challenges.cloudflare.com"]',
+		recaptcha: '.g-recaptcha, iframe[src*="recaptcha"]',
+		hcaptcha: '.h-captcha, iframe[src*="hcaptcha"]'
+	};
+	const challengeMarkers = Object.keys(widgets).filter(name => document.querySelector(widgets[name]));
+	return {meta, links, challengeMarkers, truncated};
+}
+
 Zotero.BrowserBridge = new class {
+	// Link text or path words that publishers use for supplementary files, such as
+	// Wiley's "-sup-0001-" names, ACS and PNAS "suppl_file", RSC "suppdata" and
+	// Elsevier "mmc1". Matches are candidates for the caller to verify.
+	PAGE_LIMITS = {meta: 400, perName: 50, links: 50, text: 300,
+		supplementary: 'supplement|supporting[\\s_-]*info|\\bESI\\b|suppl_file|suppdata|downloadSupplement'
+			+ '|\\bmmc\\d+|sup-\\d{3,4}|_si_\\d+|extended[\\s_-]*data|source[\\s_-]*data|appendix'};
+
+	// Query strings and fragments can carry publisher access tokens, as in tab
+	// listings, so returned URLs keep only the origin and path.
+	_safeURL(value) {
+		try {
+			const url = new URL(value);
+			if (!['http:', 'https:'].includes(url.protocol)) return null;
+			return {url: url.origin + url.pathname, hasQuery: !!(url.search || url.hash)};
+		}
+		catch (_) {
+			return null;
+		}
+	}
+
+	_pageReport(raw) {
+		const citation = {};
+		for (const [name, value] of raw.meta) {
+			const url = /^https?:\/\//i.test(value) ? this._safeURL(value) : null;
+			(citation[name] = citation[name] || []).push(url ? url.url : value);
+		}
+		let doi = null;
+		for (const name of ['citation_doi', 'prism.doi', ...Object.keys(citation).filter(n => n.startsWith('dc.identifier'))]) {
+			const match = (citation[name] || []).join(' ').match(/\b10\.\d{4,9}\/[^\s"<>]+/);
+			if (match) {
+				doi = match[0];
+				break;
+			}
+		}
+		const pdf = raw.meta.find(([name]) => name === 'citation_pdf_url');
+		const supplementary = [];
+		for (const link of raw.links) {
+			const url = this._safeURL(link.href);
+			if (url) supplementary.push({text: link.text, ...url});
+		}
+		return {citation, doi, pdf: pdf ? this._safeURL(pdf[1]) : null, supplementary,
+			challengeMarkers: raw.challengeMarkers, truncated: !!raw.truncated};
+	}
+
 	async request(config, path, data) {
 		const response = await fetch(`http://127.0.0.1:${config.port}${path}`, {
 			method: data === undefined ? 'GET' : 'POST',
@@ -123,6 +214,22 @@ Zotero.BrowserBridge = new class {
 			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
 			return {ok: true, tab: this._tabStatus(tab)};
 		}
+		if (request.action === 'read') {
+			const tab = await browser.tabs.get(request.tab_id);
+			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
+			let injected;
+			try {
+				injected = await browser.scripting.executeScript({target: {tabId: tab.id},
+					func: browserBridgeCollectPage, args: [this.PAGE_LIMITS]});
+			}
+			catch (_) {
+				// For example a browser PDF viewer or a page the browser protects.
+				throw new Error('Connector could not read this page; inspect the tab in the browser');
+			}
+			const raw = injected?.[0]?.result;
+			if (!raw) throw new Error('Connector could not read this page; inspect the tab in the browser');
+			return {ok: true, tab: this._tabStatus(tab), page: this._pageReport(raw)};
+		}
 		if (request.action === 'open') {
 			return {ok: true, tab: this._tabStatus(await this._openOrGet(request, context))};
 		}
@@ -133,7 +240,7 @@ Zotero.BrowserBridge = new class {
 		const target = selected.id ? `C${selected.id}` : `L${selected.libraryID}`;
 		if (request.action === 'targets') {
 			return { ok: true, selected: target, libraryID: selected.libraryID,
-				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout', 'hide'] };
+				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout', 'hide', 'read'] };
 		}
 		if (request.action !== 'save') throw new Error('Connector does not support this browser action; update and reload it');
 		if (request.target && request.target !== target) {

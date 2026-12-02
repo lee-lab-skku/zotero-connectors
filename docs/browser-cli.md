@@ -101,11 +101,34 @@ The tool does not solve CAPTCHAs and does not import another browser profile's l
 A publisher can also challenge a PDF request after metadata is created; those results may contain a partial save receipt and require inspecting the Connector's visible prompt.
 Do not treat a fresh profile's failure as proof that your ordinary authenticated browser cannot download the paper.
 
+## Reading publication pages
+
+`zotero-browser read --tab-id ID` reports bibliographic fields of an open tab's top frame, read from its DOM with the browser's session:
+
+- **`citation`**: Values of `citation_*`, `dc.identifier*` and `prism.doi` meta tags, by lower-case name.
+- **`doi`**: The first DOI found in `citation_doi`, `prism.doi` or `dc.identifier*`, or `null`.
+- **`pdf`**: The `citation_pdf_url`, or `null`.
+- **`supplementary`**: Links whose text or path uses words publishers give supplementary files, such as "Supporting Information", `-sup-0001-`, `suppl_file`, `suppdata` or `mmc1`.
+- **`challengeMarkers`**: Names of challenge widgets present in the page: `cloudflare`, `recaptcha` or `hcaptcha`.
+
+Each returned URL keeps only its origin and path, as tab listings do, because query strings can carry publisher access tokens.
+`hasQuery: true` marks a URL that was shortened, which can then no longer be fetched as returned.
+A name keeps at most 50 values, the report at most 400 meta values and 50 links, and each text at most 300 characters; `truncated: true` says a limit was reached.
+
+The collector returns nothing else from the page: no body text, form values, storage or cookies.
+So a wrong tab ID, even of a mail or banking tab, exposes at most such meta tags and matching links.
+Supplementary candidates are a pattern match, not a verdict: a collapsed panel that loads its links on demand yields none, and an unrelated link can match.
+Compare them with the page itself before concluding that a paper has no supplementary files.
+`read` neither waits for the page nor clicks anything; its `tab.state` says whether the page was still loading.
+A browser PDF viewer or a page the browser protects from extensions fails with an error.
+`read` and `hide` need a Connector from the same commit; an older one answers them with a generic "Browser save failed" error, although nothing was saved.
+
 ## Transport scope
 
 This transport is disabled until paired.
-It polls an authenticated loopback broker and only supports opening, inspecting and focusing publication tabs, minimizing their windows, listing tabs and targets, and invoking save.
+It polls an authenticated loopback broker and only supports opening, inspecting, reading and focusing publication tabs, minimizing their windows, listing tabs and targets, and invoking save.
 It neither exports cookies nor accepts arbitrary JavaScript commands.
+Reading runs one fixed collector in the tab, described in [Reading publication pages](#reading-publication-pages).
 After the final Zotero target lookup, the Connector rechecks the current tab and detection state before invoking save.
 A challenge or loading state appearing during that lookup preserves the tab and starts no save.
 Tab listings omit URL query strings and fragments.
@@ -293,5 +316,5 @@ This starts an isolated Chromium profile, a cookie-protected fixture publisher, 
 It covers the Chromium build only; the Firefox build shares the bridge code but is not exercised by it.
 It runs the real translator and attachment pipeline, checks the uploaded bytes and repeat-save behavior, and verifies a PDF failure after metadata creation.
 It also checks empty translations, refused translator requests, translator fallback and the toolbar's unchanged behavior in those cases.
-It minimizes a tab's window with `hide`; headless Chromium does not restore a minimized window on `focus`, so that is not checked.
+It reads a fixture page with `read` and minimizes its window with `hide`; headless Chromium does not restore a minimized window on `focus`, so that is not checked.
 It does not write to your Zotero library.

@@ -29,6 +29,7 @@ Confirm these prerequisites before dispatching any browser work:
 
 - **Support**: `zotero-browser --help` must work, and the browser needs a Connector build with Browser CLI.
   Ordinary released Connectors do not implement it.
+  After the Connector is rebuilt, `zotero-browser --json reload` loads the new build; restarting the browser may not.
 - **Broker**: One `zotero-browser serve` process must be running.
   Reuse it rather than starting a competing one, and do not restart it while a save is unresolved.
 - **Pairing**: The Connector is paired in its preferences under Advanced, Browser CLI, with the broker's port and token file contents.

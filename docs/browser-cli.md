@@ -81,6 +81,7 @@ To update, keep the extension and the command at the same commit:
 1. Pull the branch, then run `git submodule update --init`, `npm ci` and `./build.sh -d`.
 1. Reinstall the command with `uv tool install --force --reinstall ./agent`.
 1. Restart the broker, reload the extension, and reload open publication tabs.
+   Once a build with `reload` is loaded, `zotero-browser reload` reloads the next build; `targets` then lists the new capabilities.
 
 To revert to the official Connector, resolve unfinished saves and stop the broker.
 Disable Browser CLI and the development extension, then enable the official Connector again.
@@ -294,6 +295,7 @@ Such extensions are optional browser-environment components; page readiness dete
 The Connector owns tab execution and conservative cleanup; the CLI/broker owns transport, job IDs and receipt recovery.
 The caller owns duplicate checks, paper verification, retry limits and deciding when to notify the user or focus a tab.
 `zotero-browser launch` starts a configured profile but does not manage it afterwards, and headless operation is not provided.
+`zotero-browser reload` makes the Connector reload itself after reporting, which loads a rebuilt extension; restarting the browser can keep the old background code.
 
 ```sh
 zotero-browser --json save --url https://doi.org/10.1002/pola.11083 --target L4 --background --close-on-success

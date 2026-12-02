@@ -27,7 +27,7 @@ from zotero_browser.launch import DEFAULT_LAUNCH_FILE, launch, load_config
 COMMAND = "browser"
 SCHEMA_VERSION = 1
 DEFAULT_TOKEN_FILE = "~/.config/zotero-browser/bridge.token"
-ACTIONS = ("serve", "launch", "status", "tabs", "targets", "open", "inspect", "read", "find", "fetch", "focus",
+ACTIONS = ("serve", "launch", "status", "tabs", "targets", "reload", "open", "inspect", "read", "find", "fetch", "focus",
            "hide", "close", "save", "batch", "result")
 
 

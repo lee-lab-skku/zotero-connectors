@@ -362,6 +362,15 @@ test('fetch refuses pages, videos, oversized files and missing candidates withou
     }
 });
 
+test('reload restarts the Connector only after its result is reported', async () => {
+    const c=context();let reloaded=0;
+    c.browser.runtime={reload:()=>{reloaded++;},getManifest:()=>({version:'5.0.999'})};
+    const bridge=c.Zotero.BrowserBridge;
+    const result=await bridge.execute({action:'reload'},'job-reload');
+    assert.equal(result.ok,true);assert.equal(result.reloading,true);assert.equal(reloaded,0);
+    await bridge._runAfterReport('job-reload');assert.equal(reloaded,1);
+});
+
 test('batch defers multiple-item selectors before invoking a save', async () => {
     const c=backgroundContext();
     c.Zotero.Connector_Browser.getTabInfo=()=>({detectionDone:true,translators:[{label:'Search results',itemType:'multiple'}]});

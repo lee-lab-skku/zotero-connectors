@@ -58,7 +58,7 @@ class Broker:
 
     def submit(self, data):
         action = data.get("action")
-        if action not in ("tabs", "targets", "open", "inspect", "read", "find", "fetch", "focus", "hide", "close", "save"):
+        if action not in ("tabs", "targets", "reload", "open", "inspect", "read", "find", "fetch", "focus", "hide", "close", "save"):
             raise BridgeError("Unknown browser action")
         if action in ("open", "inspect", "read", "find", "fetch", "focus", "hide", "close", "save"):
             url, tab = data.get("url"), data.get("tab_id")

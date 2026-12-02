@@ -347,6 +347,12 @@ Zotero.BrowserBridge = new class {
 	}
 
 	async _execute(request, context) {
+		if (request.action === 'reload') {
+			// Restarting a browser keeps running the old background code, so a
+			// rebuilt Connector needs this reload. It follows the result.
+			this._afterReport = {jobId: context.jobId, run: () => browser.runtime.reload()};
+			return {ok: true, reloading: true, version: browser.runtime.getManifest().version};
+		}
 		if (request.action === 'tabs') {
 			const tabs = await browser.tabs.query({});
 			return { ok: true, tabs: tabs.filter(t => /^https?:/.test(t.url)).map(t => {
@@ -425,7 +431,7 @@ Zotero.BrowserBridge = new class {
 		const target = selected.id ? `C${selected.id}` : `L${selected.libraryID}`;
 		if (request.action === 'targets') {
 			return { ok: true, selected: target, libraryID: selected.libraryID,
-				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout', 'hide', 'read', 'find', 'close', 'dom_challenge', 'fetch'] };
+				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout', 'hide', 'read', 'find', 'close', 'dom_challenge', 'fetch', 'reload'] };
 		}
 		if (request.action !== 'save') throw new Error('Connector does not support this browser action; update and reload it');
 		if (request.target && request.target !== target) {

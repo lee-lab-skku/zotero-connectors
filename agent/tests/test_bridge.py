@@ -153,6 +153,7 @@ class BrowserBridgeTests(unittest.TestCase):
             with self.assertRaises(BridgeError, msg=request):
                 broker.submit(request)
         self.assertEqual(broker.submit({"action": "fetch", "tab_id": 1, "pdf": True})["request"]["pdf"], True)
+        self.assertEqual(broker.submit({"action": "reload"})["request"], {"action": "reload"})
 
     def test_fetched_file_is_stored_privately_and_reported_by_the_broker(self):
         self.client.request("/poll", {"client": "extension-one"})

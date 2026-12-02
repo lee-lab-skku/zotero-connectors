@@ -86,6 +86,8 @@ Use `--allow-no-pdf` when a metadata-only or webpage save is intentional.
 Metadata can already have been created when PDF acquisition fails; failures retain the save receipt under `data` in JSON output.
 
 Receipts include the save `sessionID`, selected target/library, translated item titles and attachment completion states.
+`translator` names the translator that produced the items, and `translatorFallback: true` means an earlier translator failed before it.
+A later translator, such as Embedded Metadata after a site translator, can save different metadata, so verify the item.
 `connectorItemID` and `connectorAttachmentID` are session-local IDs, **not Zotero item keys**.
 A stored PDF receipt confirms the Connector's storage operation, not that the file is the complete publisher version.
 Use the existing library tools to inspect the resulting item and read the correct full-text attachment, especially when supplementary PDFs are present.
@@ -250,5 +252,5 @@ PYTHON=/path/to/python3 node test/browserBridge.integration.mjs
 
 This starts an isolated Chromium profile, a cookie-protected fixture publisher, a mock Zotero endpoint and the actual broker.
 It runs the real translator and attachment pipeline, checks the uploaded bytes and repeat-save behavior, and verifies a PDF failure after metadata creation.
-It also checks empty translations, refused translator requests and the toolbar's unchanged behavior in those cases.
+It also checks empty translations, refused translator requests, translator fallback and the toolbar's unchanged behavior in those cases.
 It does not write to your Zotero library.

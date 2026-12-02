@@ -76,14 +76,18 @@ try{
  const target=await browser.waitForTarget(t=>t.type()==='service_worker',{timeout:20000}); const worker=await target.worker();
  await worker.evaluate(async()=>{await Zotero.initDeferred.promise; await Zotero.Translators.init(); for(let n=0;n<300 && Zotero.Prefs.get('lastVersion')!==Zotero.version;n++) await new Promise(r=>setTimeout(r,100));});
  const meta={translatorID:'2f22f127-101f-4f9a-b498-999999999999',label:'Bridge fixture',creator:'Test',target:'^http://127\\.0\\.0\\.1:',minVersion:'3.0',maxVersion:'',priority:1,inRepository:true,translatorType:4,browserSupport:'gcsibv',lastUpdated:'2026-10-12 00:00:00'};
+ // A lower-priority translator that only accepts fallback pages, as Embedded Metadata does after a site translator fails.
+ const fallbackMeta={...meta,translatorID:'2f22f127-101f-4f9a-b498-999999999998',label:'Bridge fallback fixture',priority:2};
+ const fallbackCode=JSON.stringify(fallbackMeta)+'\nfunction detectWeb(doc,url){return url.includes("fallback=1")?"journalArticle":false;}\nfunction doWeb(doc,url){var item=new Zotero.Item("journalArticle");item.title="Browser bridge fallback paper";item.url=url;item.attachments=[{title:"Full Text PDF",url:url.split("/paper")[0]+"/paper.pdf",mimeType:"application/pdf"}];item.complete();}';
  const translatorCode=JSON.stringify(meta)+'\nfunction detectWeb(doc,url){if(url.includes("/frame"))return false;if(url.includes("late=1")&&!doc.querySelector("#late-ready")){Zotero.monitorDOMChanges(doc.body);return false;}return "journalArticle";}\nasync function doWeb(doc,url){if(url.includes("empty=1"))return;if(url.includes("citation=1")){var ris=await requestText(url.split("/paper")[0]+"/citation");if(!ris.startsWith("TY  -"))return;}var item=new Zotero.Item("journalArticle");item.title="Browser bridge integration paper";item.url=url;item.attachments=[{title:"Full Text PDF",url:url.replace("/paper","/paper.pdf"),mimeType:"application/pdf"}];item.complete();}';
- await worker.evaluate(async({base,meta,translatorCode,token,port})=>{
+ await worker.evaluate(async({base,meta,translatorCode,fallbackMeta,fallbackCode})=>{
   await Zotero.Prefs.set('connector.url',base+'/');await Zotero.Prefs.set('firstUse',false);
-  await Zotero.Prefs.set('translatorMetadata',[meta]);
+  await Zotero.Prefs.set('translatorMetadata',[meta,fallbackMeta]);
   await Zotero.Prefs.set(Zotero.Translators.PREFS_TRANSLATOR_CODE_PREFIX+meta.translatorID,translatorCode);
-  Zotero.Translators._load([meta]);
+  await Zotero.Prefs.set(Zotero.Translators.PREFS_TRANSLATOR_CODE_PREFIX+fallbackMeta.translatorID,fallbackCode);
+  Zotero.Translators._load([meta,fallbackMeta]);
 
- },{base,meta,translatorCode,token,port});
+ },{base,meta,translatorCode,fallbackMeta,fallbackCode});
  const settings=await browser.newPage();
  const extensionURL=target.url().replace('background-worker.js','');
  await settings.goto(extensionURL+'preferences/preferences.html#advanced');
@@ -121,7 +125,8 @@ try{
  for(let n=0;n<20;n++){const s=await cli(['status']);if(s.data?.connected)break;await new Promise(r=>setTimeout(r,200));}
  const result=await cli(['save','--tab-id',String(tabID),'--target','L4','--timeout','30']);
  console.log(JSON.stringify(result));
- assert.equal(result.ok,true);assert.equal(result.code,0);assert.equal(saves.length,1);assert.equal(uploads.length,1);assert.deepEqual(uploads[0],pdf);assert.ok(cookieFetches>0);
+ assert.equal(result.ok,true);assert.equal(result.code,0);assert.equal(saves.length,1);
+ assert.equal(result.data.result.translator,'Bridge fixture');assert.equal(result.data.result.translatorFallback,false);assert.equal(uploads.length,1);assert.deepEqual(uploads[0],pdf);assert.ok(cookieFetches>0);
  const repeated=await cli(['save','--tab-id',String(tabID),'--target','L4','--timeout','30']);
  assert.equal(repeated.ok,true);assert.equal(saves.length,1);
  denyPDF=true;
@@ -214,7 +219,11 @@ try{
  await worker.evaluate(async id=>Zotero.Connector_Browser.onZoteroButtonElementClick(await browser.tabs.get(id)),toolbarID);
  for(let n=0;n<100 && snapshots.length===snapshotsBeforeToolbar;n++) await new Promise(r=>setTimeout(r,100));
  assert.equal(snapshots.length,snapshotsBeforeToolbar+1);assert.equal(saves.length,savesBeforeToolbar);
- console.log('PASS: toolbar keeps the webpage fallback for a failed translator');
+ // A failed site translator followed by a successful one is named in the receipt.
+ const fallback=await cli(['save','--url',base+'/paper?citation=1&fallback=1','--target','L4','--background','--close-on-success','--timeout','30']);
+ assert.equal(fallback.ok,true,JSON.stringify(fallback));
+ assert.equal(fallback.data.result.translator,'Bridge fallback fixture');assert.equal(fallback.data.result.translatorFallback,true);
+ console.log('PASS: toolbar keeps the webpage fallback, and a translator fallback is named in the CLI receipt');
  console.log('PASS: CLI batch saves both PDFs and closes only generated tabs');
  console.log('PASS: background PDF save and cleanup, focus preservation, failed tab retention and explicit focus');
  console.log('PASS: actual translator, cookie-bound PDF, binary upload, repeat safety, failed-PDF receipt, ordinary toolbar save and URL-driven opening/saving');

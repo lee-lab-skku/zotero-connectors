@@ -71,6 +71,8 @@ The flags and results behave as follows:
   A failed save can still have created metadata, and its receipt stays under `data`.
 - **Reused sessions**: `sessionReused: true` means the Connector reopened this page's earlier save session, as a second toolbar click does.
   Nothing new was saved, and the receipt is that earlier session's.
+- **Translators**: `translator` names the translator that produced the items.
+  `translatorFallback: true` means an earlier translator failed first, so check the item's metadata closely.
 - **Timeouts**: A CLI timeout does not cancel the job.
   Recover its outcome with `zotero-browser result JOB_ID` and never submit a second save for it.
   A translator request refused with HTTP 429 is retried with backoff for up to several minutes, which commonly outlasts `--timeout`.

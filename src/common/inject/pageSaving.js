@@ -172,6 +172,7 @@ let PageSaving = {
 	_cliReceipt(details=this.sessionDetails) {
 		return { sessionID: details.id, desktopSaved: details.desktopSaved || !!details.itemSaver?._savedToDesktop,
 			target: details.target || details.itemSaver?._saveTarget,
+			translator: details.translator, translatorFallback: !!details.translatorFallback,
 			sessionTags: details.sessionTags || [], sessionNote: details.sessionNote || '', items: (details.items || []).map(item => ({
 			connectorItemID: item.id, title: item.title, itemType: item.itemType,
 			attachments: Object.values(details.attachmentProgress || {})
@@ -250,6 +251,9 @@ let PageSaving = {
 			);
 		};
 		const onTranslatorFallback = (oldTranslator, newTranslator) => {
+			// A later translator can save different metadata, so CLI receipts name it.
+			sessionDetails.translator = newTranslator.label;
+			sessionDetails.translatorFallback = true;
 			Zotero.debug(`Saving with ${oldTranslator.label} failed. Trying ${newTranslator.label}`);
 			Zotero.Messaging.sendMessage("progressWindow.error",
 				['fallback', oldTranslator.label, newTranslator.label]);
@@ -291,6 +295,7 @@ let PageSaving = {
 			}
 		}
 
+		sessionDetails.translator = translators[0].label;
 		let options = {
 			document,
 			translators: translators.slice(),

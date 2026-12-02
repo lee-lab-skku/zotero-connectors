@@ -243,6 +243,12 @@ A refusal with HTTP 403 or 429 usually affects the next papers from that publish
 Zotero retries a translator request refused with HTTP 429 up to ten times with growing delays, unless its `Retry-After` exceeds 64 seconds.
 Such a save can take several minutes and outlast `--timeout`; recover it with `zotero-browser result`.
 
+An exception after a save opened its tab is reported as `state: outcome_unknown`, and the tab stays open.
+Whether anything reached Zotero is then not known, so inspect that tab and the library before retrying.
+On an existing tab, an exception outside the bridge's own instructions is reported as "Browser save failed" instead.
+Both results carry the exception's name and message as `cause`, with URLs cut to origin and path and at most 300 characters.
+It is a hint for diagnosis rather than a stable value, and the whole exception stays in the Connector's error log in the browser.
+
 On timeout the CLI reports a job ID and leaves that job running:
 
 ```sh
@@ -408,6 +414,7 @@ This starts an isolated Chromium profile, a cookie-protected fixture publisher, 
 It covers the Chromium build only; the Firefox build shares the bridge code but is not exercised by it.
 It runs the real translator and attachment pipeline, checks the uploaded bytes and repeat-save behavior, and verifies a PDF failure after metadata creation.
 It also checks empty translations, refused translator requests, translator fallback and the toolbar's unchanged behavior in those cases.
+It reports a failed Zotero lookup after a save opened its tab as an unknown outcome with its cause, and saves that tab on retry.
 It reads and searches a fixture page, fetches a cookie-bound supplementary file and refuses a landing page, holds a save on a challenge page found in the DOM, closes a tab and a window, and minimizes a window with `hide`.
 Headless Chromium does not restore a minimized window on `focus`, so that is not checked, and `launch` is covered only by the command tests.
 It does not write to your Zotero library.

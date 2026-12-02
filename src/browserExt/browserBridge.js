@@ -202,6 +202,26 @@ Zotero.BrowserBridge = new class {
 		});
 	}
 
+	// What an exception said, for the caller's diagnosis. A message can quote the
+	// URL of a failed request, so its URLs keep only origin and path like every
+	// returned URL, and it is cut short, which leaves no room for a response body.
+	CAUSE_LIMIT = 300;
+
+	_cause(error) {
+		const name = typeof error?.name === 'string' && error.name !== 'Error' ? `${error.name}: ` : '';
+		const message = typeof error?.message === 'string' ? error.message : String(error);
+		return this._scrub((name + message).replace(/\s+/g, ' ').trim()).slice(0, this.CAUSE_LIMIT);
+	}
+
+	// Keeps the whole exception in the Connector's own error log, which stays
+	// in the browser. A rejection that is no Error must not break the result.
+	_logError(error) {
+		try {
+			Zotero.logError(error);
+		}
+		catch (_) {}
+	}
+
 	_pageReport(raw) {
 		const citation = {};
 		for (const [name, value] of raw.meta) {
@@ -390,9 +410,11 @@ Zotero.BrowserBridge = new class {
 		}
 		catch (error) {
 			if (context.createdTabId === undefined) throw error;
+			this._logError(error);
 			return {ok: false, state: 'outcome_unknown',
 				tab: {id: context.createdTabId, createdByRequest: true, closed: false},
-				error: 'Connector could not complete the request; inspect this tab and Zotero before retrying'};
+				error: 'Connector could not complete the request; inspect this tab and Zotero before retrying',
+				cause: this._cause(error)};
 		}
 		finally {
 			browser.tabs.onActivated.removeListener(onActivated);
@@ -541,14 +563,14 @@ Zotero.BrowserBridge = new class {
 		catch (error) {
 			// Page saving stopped before writing and cleared its session, so the
 			// same tab saves again on retry. This is often a page still filling in.
-			if (error.code === 'no_items') {
+			if (error?.code === 'no_items') {
 				return {ok: false, tab: page, state: 'no_items', desktopSaved: false,
 					error: 'Connector translator returned no items, so nothing was saved; retry the same tab ID once the page has settled'};
 			}
 			// The translator failed and, for a PDF save, no webpage item was created
 			// in its place. A publisher refusal (403/429) usually affects the next
 			// papers too, so callers should stop rather than resubmit.
-			if (error.code === 'translator_failed') {
+			if (error?.code === 'translator_failed') {
 				const status = Number.isInteger(error.httpStatus) ? error.httpStatus : undefined;
 				return {ok: false, tab: page, state: 'translator_failed', httpStatus: status, desktopSaved: false,
 					error: status === 403 || status === 429
@@ -638,11 +660,18 @@ Zotero.BrowserBridge = new class {
 							pending.result = await this.execute(response.job.request, response.job.id);
 						}
 						catch (error) {
-							// Do not relay publisher URLs, response bodies or credentials.
-							pending.result = { ok: false, error: error.message.startsWith('Select ')
-								|| error.message.startsWith('Connector ') || error.message.startsWith('Open ')
-								|| error.message.startsWith('Complete ') || error.message.startsWith('The selected ')
-								? error.message : 'Browser save failed; inspect Connector progress and Zotero before retrying' };
+							// The bridge's own instructions pass as they are. Any other
+							// message can hold a publisher URL with its query, so a fixed
+							// one replaces it, and the original follows as a scrubbed cause.
+							const message = typeof error?.message === 'string' ? error.message : '';
+							if (/^(Select|Connector|Open|Complete|The selected) /.test(message)) {
+								pending.result = {ok: false, error: message};
+							}
+							else {
+								this._logError(error);
+								pending.result = {ok: false, cause: this._cause(error),
+									error: 'Browser save failed; inspect Connector progress and Zotero before retrying'};
+							}
 						}
 						await browser.storage.local.set({ browserBridgePending: pending });
 					}

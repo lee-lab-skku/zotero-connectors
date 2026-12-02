@@ -33,13 +33,15 @@ function makePDF() {
  return Buffer.from(data+`trailer<</Size ${objects.length+1}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`);
 }
 const pdf=makePDF();
-let base, uploads=[], saves=[], snapshots=[], citationStatus=429, cookieFetches=0, denyPDF=false, selectedLibrary=4, moves=[];
+let base, uploads=[], saves=[], snapshots=[], citationStatus=429, cookieFetches=0, denyPDF=false, selectedLibrary=4, moves=[], failSelected=false;
 const fake=http.createServer(async(req,res)=>{
  const buffers=[];for await(const b of req)buffers.push(b); const bytes=Buffer.concat(buffers);
  res.setHeader('X-Zotero-Version','10.0.0');res.setHeader('Content-Type','application/json');
  const route=new URL(req.url,base||'http://127.0.0.1');
  const send=(x,status=200)=>{res.statusCode=status;res.end(JSON.stringify(x));};
  if(route.pathname==='/paper'){
+  // Loading this page makes Zotero's next target lookup fail once, after the save opened its tab.
+  if(route.searchParams.has('unknown'))failSelected=true;
   res.setHeader('Content-Type','text/html');res.setHeader('Set-Cookie','access=granted; Path=/; SameSite=Lax');
   res.end(`<html><head><title>Browser bridge integration paper</title><meta name="citation_title" content="Browser bridge integration paper"><meta name="citation_author" content="Fixture Author"><meta name="citation_date" content="2026"><meta name="citation_journal_title" content="Bridge Test"><meta name="citation_pdf_url" content="${base}/paper.pdf"><meta name="citation_doi" content="10.5555/bridge.1"></head><body>Browser-only PDF<a href="${base}/suppl/paper-sup-0001.pdf?token=fixture-secret">paper-sup-0001-SuppMat.pdf</a><a href="${base}/next">Next article</a><a href="${base}/suppl/landing">Supplementary information (HTML)</a><a href="#supporting-information">Supporting Information</a><div style="display:none">Hidden panel describes Movie S1.</div><iframe src="${base}/frame"></iframe>${route.searchParams.has('late')?'<script>setTimeout(()=>{const d=document.createElement("div");d.id="late-ready";document.body.append(d);},1500)</script>':''}</body></html>`);return;
  }
@@ -68,7 +70,7 @@ const fake=http.createServer(async(req,res)=>{
  }
  switch(route.pathname){
  case '/connector/ping':return send({prefs:{automaticSnapshots:false,downloadAssociatedFiles:true,automaticTags:true}});
- case '/connector/getSelectedCollection':return send({id:null,libraryID:selectedLibrary,libraryName:'Fixture Group',libraryEditable:true,filesEditable:true,editable:true,targets:[{id:'L4',name:'Fixture Group',level:0,filesEditable:true},{id:'L5',name:'Destination',level:0,filesEditable:true}]});
+ case '/connector/getSelectedCollection':if(failSelected){failSelected=false;return send({error:'fixture failure'},500);}return send({id:null,libraryID:selectedLibrary,libraryName:'Fixture Group',libraryEditable:true,filesEditable:true,editable:true,targets:[{id:'L4',name:'Fixture Group',level:0,filesEditable:true},{id:'L5',name:'Destination',level:0,filesEditable:true}]});
  case '/connector/updateSession': {const data=JSON.parse(bytes); moves.push(data);selectedLibrary=Number(data.target.slice(1));return send({});}
  case '/connector/saveItems':saves.push(JSON.parse(bytes));return send({items:JSON.parse(bytes).items},201);
  case '/connector/saveSnapshot':snapshots.push(JSON.parse(bytes));return send({},201);
@@ -283,6 +285,15 @@ try{
  assert.equal(fallback.ok,true,JSON.stringify(fallback));
  assert.equal(fallback.data.result.translator,'Bridge fallback fixture');assert.equal(fallback.data.result.translatorFallback,true);
  console.log('PASS: toolbar keeps the webpage fallback, and a translator fallback is named in the CLI receipt');
+ // An exception after a save opened its tab is an unknown outcome: the tab stays, and the result names the cause.
+ const savesBeforeUnknown=saves.length;
+ const unknown=await cli(['save','--url',base+'/paper?unknown=1','--target','L4','--background','--close-on-success','--timeout','30']);
+ assert.equal(unknown.ok,false,JSON.stringify(unknown));assert.equal(unknown.data.result.state,'outcome_unknown',JSON.stringify(unknown));
+ assert.equal(unknown.data.result.cause,'Connector Communication Error: Method getSelectedCollection failed',JSON.stringify(unknown));
+ assert.equal(unknown.data.result.tab.closed,false);assert.equal(saves.length,savesBeforeUnknown);
+ const afterUnknown=await cli(['save','--tab-id',String(unknown.data.result.tab.id),'--target','L4','--timeout','30']);
+ assert.equal(afterUnknown.ok,true,JSON.stringify(afterUnknown));assert.equal(saves.length,savesBeforeUnknown+1);
+ console.log('PASS: an exception after the tab was opened is reported as an unknown outcome with its cause, and the tab saves on retry');
  // hide minimizes the tab's window in place. Headless Chromium does not restore a
  // minimized window on focus, so restoring is left to checks in a real browser.
  const hidden=await cli(['hide','--tab-id',String(toolbarID)]);

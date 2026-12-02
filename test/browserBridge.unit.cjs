@@ -21,13 +21,14 @@ function context() {
     c.Zotero = {
         initDeferred: { promise: { then() {} } },
         Prefs: { get: () => false },
+        logError: error => c.logged.push(error),
         Connector: { checkIsOnline: async () => true, callMethod: async () => c.selected },
         Connector_Browser: { getTabInfo: () => ({translators: [{label:'Fixture'}], detectionDone: true}),
             onZoteroButtonElementClick: async (...args) => { c.calls.push(args); return c.receipt; } }
     };
     c.browser = { tabs: { get: async id => ({id, url: 'https://journal.example/article', status: 'complete'}),
         query: async () => [{id: 1, url: 'https://journal.example/article?token=secret', title: 'Paper'}] } };
-    c.activated = new Set();
+    c.activated = new Set(); c.logged = [];
     c.browser.tabs.onActivated = {addListener: f => c.activated.add(f), removeListener: f => c.activated.delete(f)};
     c.receipt = {sessionID: 'session', desktopSaved: true, target: 'L4', items: [{attachments: [{mimeType: 'application/pdf', stored: true}]}]};
     vm.createContext(c);
@@ -743,16 +744,48 @@ test('a running job holds the loop, so nothing is polled until its result is sto
 
 test('a failed job reports its own instruction, or a fixed message in place of anything else', async () => {
     const instruction = 'Select L1 in Zotero first (currently L4); no save was started';
-    for (const [thrown, expected] of [[Error(instruction), instruction],
+    const fixed = 'Browser save failed; inspect Connector progress and Zotero before retrying';
+    for (const [thrown, expected, cause] of [[Error(instruction), instruction, undefined],
             [Error('HTTP request to https://journal.example/citation?token=secret rejected with status 500'),
-                'Browser save failed; inspect Connector progress and Zotero before retrying']]) {
+                fixed, 'HTTP request to https://journal.example/citation rejected with status 500'],
+            ['plain rejection', fixed, 'plain rejection']]) {
         const c = loopContext({passes: 2});
         c.jobs.push({id: 'job-1', request: {action: 'save', tab_id: 1}});
         c.execute = async () => { throw thrown; };
         await c.run();
         assert.equal(c.reported.length, 1);
-        assert.equal(c.reported[0].result.ok, false);
-        assert.equal(c.reported[0].result.error, expected);
+        assert.deepEqual(c.reported[0].result, cause === undefined ? {ok: false, error: expected} : {ok: false, cause, error: expected});
         assert.ok(!JSON.stringify(c.reported).includes('secret'));
+        // Only a replaced message is worth the Connector's error log.
+        assert.deepEqual(c.logged, cause === undefined ? [] : [thrown]);
     }
+});
+
+test('an unknown outcome names its cause without query strings or long text', async () => {
+    const fixed = /^Connector could not complete the request; inspect this tab and Zotero before retrying$/;
+    const refused = new TypeError('HTTP request to https://journal.example/citation?token=secret&id=1 rejected\n  with status 500');
+    refused.responseText = '<html>body-secret</html>';
+    for (const [thrown, cause] of [
+            [refused, 'TypeError: HTTP request to https://journal.example/citation rejected with status 500'],
+            [Error('See https://user:secret@journal.example/a/b#secret and http://cdn.example/x?sig=secret.'), 'See https://journal.example/a/b and http://cdn.example/x'],
+            [Error('x'.repeat(1000)), 'x'.repeat(300)], ['plain rejection', 'plain rejection'], [undefined, 'undefined']]) {
+        const c = backgroundContext();
+        c.Zotero.Connector_Browser.onZoteroButtonElementClick = async () => { throw thrown; };
+        const result = await c.Zotero.BrowserBridge.execute(backgroundSave);
+        assert.equal(result.state, 'outcome_unknown'); assert.match(result.error, fixed);
+        assert.equal(result.cause, cause);
+        assert.equal(result.tab.id, 9); assert.equal(c.removed, undefined);
+        assert.ok(!JSON.stringify(result).includes('secret'));
+        assert.deepEqual(c.logged, [thrown]);
+    }
+    // A save whose message never reached the page returns no receipt.
+    const c = backgroundContext(); c.receipt = undefined;
+    const lost = await c.Zotero.BrowserBridge.execute(backgroundSave);
+    assert.equal(lost.state, 'outcome_unknown'); assert.match(lost.error, fixed);
+    assert.equal(lost.cause, 'Connector returned no save receipt. The outcome is unknown; inspect Zotero before retrying');
+    // The error log itself failing must not replace the result.
+    const broken = backgroundContext();
+    broken.Zotero.logError = () => { throw Error('log unavailable'); };
+    broken.Zotero.Connector_Browser.onZoteroButtonElementClick = async () => { throw Error('translation message failed'); };
+    assert.equal((await broken.Zotero.BrowserBridge.execute(backgroundSave)).cause, 'translation message failed');
 });

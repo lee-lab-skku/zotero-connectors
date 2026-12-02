@@ -106,6 +106,10 @@ These states create no item:
   With `httpStatus` 403 or 429 the publisher refused the request, often for the next papers too.
   Stop saving from that publisher, check access or wait, then retry the same tab with `--tab-id`.
 
+`state: outcome_unknown` is different: an exception followed the opening of the tab, so whether anything was saved is not known.
+Inspect the retained tab and the library before any retry.
+`cause` gives the exception's message as a hint, also beside a "Browser save failed" error on an existing tab.
+
 If a CAPTCHA is visibly in progress or reported as active, defer that tab and do not save it or include it in a batch.
 A helper starting work, an enabled save button, a detected translator, or `inspect` reporting `ready` does not show that the challenge cleared.
 Confirm clearance from the page itself or from the user, then inspect and resume the same tab; a fixed delay is not confirmation.

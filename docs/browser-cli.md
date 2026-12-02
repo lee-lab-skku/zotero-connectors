@@ -251,6 +251,7 @@ PYTHON=/path/to/python3 node test/browserBridge.integration.mjs
 ```
 
 This starts an isolated Chromium profile, a cookie-protected fixture publisher, a mock Zotero endpoint and the actual broker.
+It covers the Chromium build only; the Firefox build shares the bridge code but is not exercised by it.
 It runs the real translator and attachment pipeline, checks the uploaded bytes and repeat-save behavior, and verifies a PDF failure after metadata creation.
 It also checks empty translations, refused translator requests, translator fallback and the toolbar's unchanged behavior in those cases.
 It does not write to your Zotero library.

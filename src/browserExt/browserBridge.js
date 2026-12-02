@@ -175,6 +175,12 @@ Zotero.BrowserBridge = new class {
 		if (contentType === 'application/octet-stream') {
 			contentType = Object.keys(this.FETCH_TYPES).find(type => this.FETCH_TYPES[type] === extension) || contentType;
 		}
+		// Some publishers send a PDF as a nameless download from a URL without an
+		// extension, as MDPI's "/pdf" does. Its first bytes still say what it is.
+		if (!this.FETCH_TYPES[contentType] && size >= 5
+				&& String.fromCharCode(...new Uint8Array(data, 0, 5)) === '%PDF-') {
+			contentType = 'application/pdf';
+		}
 		if (!this.FETCH_TYPES[contentType]) {
 			throw new Error(`Connector downloaded ${contentType || 'an unknown type'}, not a document or data file; inspect the link in the browser`);
 		}

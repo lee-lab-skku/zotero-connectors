@@ -332,7 +332,7 @@ test('close removes a tab or its window, and closes the last window only after r
     assert.equal((await bridge.execute({action:'close',tab_id:9})).ok,true);assert.equal(c.removed,9);
 });
 
-function fetchContext({mimeType='application/pdf', bytes=1234, fail}={}) {
+function fetchContext({mimeType='application/pdf', bytes=1234, fail, head=''}={}) {
     const c=tabPageContext({meta:[['citation_pdf_url','https://journal.example/doi/pdf/10.1002/x?token=pdf-secret']],
         links:[['adfm202312345-sup-0001-SuppMat.docx','https://journal.example/action/downloadSupplement?doi=10.1002&file=adfm-sup-0001.docx'],
             ['Supplementary information PDF','https://journal.example/suppdata/d0/py/d0py1.pdf']]});
@@ -340,7 +340,7 @@ function fetchContext({mimeType='application/pdf', bytes=1234, fail}={}) {
     c.Zotero.ItemSaver={_fetchAttachment:async(attachment,tab,bypass)=>{
         c.fetched.push({url:attachment.url,bypass,tab:tab.id});
         if(fail)throw Error('Attachment download failed with HTTP status 403');
-        attachment.mimeType=mimeType;return new ArrayBuffer(bytes);}};
+        attachment.mimeType=mimeType;const data=new ArrayBuffer(bytes);new Uint8Array(data).set(Buffer.from(head));return data;}};
     c.fetch=async(url,options)=>{c.uploads.push({url,...options});return brokerReply('t'.repeat(40),options.headers,200,'{"stored":true}');};
     c.Zotero.BrowserBridge._config={port:23120,token:'t'.repeat(40),client:'client-one'};
     return c;
@@ -367,6 +367,22 @@ test('fetch refuses pages, videos, oversized files and missing candidates withou
             [{},{candidate:2},/no such file/],[{fail:true},{candidate:1},/could not download this file \(HTTP 403\)/]]){
         const c=fetchContext(options);
         await assert.rejects(c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,...request},'job'),pattern);
+        assert.equal(c.uploads.length,0);
+    }
+});
+
+test('fetch takes a nameless download for a PDF by its first bytes only', async () => {
+    // The fixture's citation PDF URL has no extension, and the server names no type.
+    for(const mimeType of ['application/octet-stream','']){
+        const c=fetchContext({mimeType,head:'%PDF-1.7'});
+        const result=await c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,pdf:true},'job-pdf');
+        assert.equal(result.ok,true);assert.equal(result.contentType,'application/pdf');
+        assert.equal(c.uploads[0].headers['Content-Type'],'application/pdf');assert.equal(c.uploads[0].headers['X-File-Name'],'supplementary.pdf');
+    }
+    for(const [options,pattern] of [[{mimeType:'application/octet-stream',head:'<html>'},/application\/octet-stream, not a document/],
+            [{mimeType:'text/html',head:'<!DOCTYPE html>'},/text\/html, not a document/],[{mimeType:'application/octet-stream',bytes:4,head:'%PDF'},/application\/octet-stream/]]){
+        const c=fetchContext(options);
+        await assert.rejects(c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,pdf:true},'job-pdf'),pattern);
         assert.equal(c.uploads.length,0);
     }
 });

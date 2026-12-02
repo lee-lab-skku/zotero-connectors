@@ -188,6 +188,7 @@ Another site receives only the page's origin as referrer, as in Connector saves.
 - **What is accepted**: PDF, Word, Excel, PowerPoint, CSV, plain text and ZIP files, non-empty and at most 50 MB.
   An HTML page, a video or another type is refused, and nothing is stored.
   A server's `application/octet-stream` is taken as the type that the link's file extension names.
+  A download of another or no stated type is taken as a PDF when it starts with the PDF signature.
 - **Where it goes**: The broker writes it, readable by the owner only, under `~/.cache/zotero-browser/files`, or `serve --file-dir`.
   `--out DIR` moves it into an existing folder, adding a number instead of replacing a file of the same name.
 - **What is reported**: `file` with the path, name, size, SHA-256 and content type, all recorded by the broker, plus the link's `source` without its query string.

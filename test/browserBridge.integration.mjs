@@ -43,7 +43,7 @@ const fake=http.createServer(async(req,res)=>{
   // Loading this page makes Zotero's next target lookup fail once, after the save opened its tab.
   if(route.searchParams.has('unknown'))failSelected=true;
   res.setHeader('Content-Type','text/html');res.setHeader('Set-Cookie','access=granted; Path=/; SameSite=Lax');
-  res.end(`<html><head><title>Browser bridge integration paper</title><meta name="citation_title" content="Browser bridge integration paper"><meta name="citation_author" content="Fixture Author"><meta name="citation_date" content="2026"><meta name="citation_journal_title" content="Bridge Test"><meta name="citation_pdf_url" content="${base}/paper.pdf"><meta name="citation_doi" content="10.5555/bridge.1"></head><body>Browser-only PDF<a href="${base}/suppl/paper-sup-0001.pdf?token=fixture-secret">paper-sup-0001-SuppMat.pdf</a><a href="${base}/next">Next article</a><a href="${base}/suppl/landing">Supplementary information (HTML)</a><a href="#supporting-information">Supporting Information</a><div style="display:none">Hidden panel describes Movie S1.</div><iframe src="${base}/frame"></iframe>${route.searchParams.has('late')?'<script>setTimeout(()=>{const d=document.createElement("div");d.id="late-ready";document.body.append(d);},1500)</script>':''}</body></html>`);return;
+  res.end(`<html><head><title>Browser bridge integration paper</title><meta name="citation_title" content="Browser bridge integration paper"><meta name="citation_author" content="Fixture Author"><meta name="citation_date" content="2026"><meta name="citation_journal_title" content="Bridge Test"><meta name="citation_pdf_url" content="${base}/paper.pdf"><meta name="citation_doi" content="10.5555/bridge.1"></head><body>Browser-only PDF<a href="${base}/suppl/paper-sup-0001.pdf?token=fixture-secret">paper-sup-0001-SuppMat.pdf</a><a href="${base}/next">Next article</a><a href="${base}/suppl/landing">Supplementary information (HTML)</a><a href="${base}/suppl/download">Supplementary data (download)</a><a href="#supporting-information">Supporting Information</a><div style="display:none">Hidden panel describes Movie S1.</div><iframe src="${base}/frame"></iframe>${route.searchParams.has('late')?'<script>setTimeout(()=>{const d=document.createElement("div");d.id="late-ready";document.body.append(d);},1500)</script>':''}</body></html>`);return;
  }
  // A Cloudflare-style interstitial whose title and metadata look like the paper.
  if(route.pathname==='/challenge'){
@@ -62,6 +62,8 @@ const fake=http.createServer(async(req,res)=>{
   if(!req.headers.cookie?.includes('access=granted'))return send({error:'browser cookie required'},403);
   res.setHeader('Content-Type','application/pdf');res.end(pdf);return;
  }
+ // A PDF sent as a nameless download from a URL without an extension.
+ if(route.pathname==='/suppl/download'){res.setHeader('Content-Type','application/octet-stream');res.end(pdf);return;}
  if(route.pathname==='/suppl/landing'){res.setHeader('Content-Type','text/html');res.end('<html><body>Supplementary landing</body></html>');return;}
  if(route.pathname==='/frame'){res.setHeader('Content-Type','text/html');res.end('<html><body>Embedded frame</body></html>');return;}
  if(route.pathname==='/paper.pdf'){
@@ -166,7 +168,8 @@ try{
  assert.equal(pageInfo.doi,'10.5555/bridge.1');assert.deepEqual(pageInfo.pdf,{url:base+'/paper.pdf',hasQuery:false});
  assert.deepEqual(pageInfo.citation.citation_title,['Browser bridge integration paper']);
  assert.deepEqual(pageInfo.supplementary,[{text:'paper-sup-0001-SuppMat.pdf',url:base+'/suppl/paper-sup-0001.pdf',hasQuery:true},
-  {text:'Supplementary information (HTML)',url:base+'/suppl/landing',hasQuery:false}]);
+  {text:'Supplementary information (HTML)',url:base+'/suppl/landing',hasQuery:false},
+  {text:'Supplementary data (download)',url:base+'/suppl/download',hasQuery:false}]);
  assert.deepEqual(pageInfo.challengeMarkers,[]);assert.ok(!JSON.stringify(read).includes('fixture-secret'));
  console.log('PASS: read returns citation meta, DOI, PDF and supplementary candidates without query strings');
  const found=await cli(['find','--tab-id',String(opened.data.result.tab.id),'movie s1']);
@@ -185,7 +188,10 @@ try{
  assert.deepEqual(await fs.readFile(fetchedPDF.data.result.file.path),pdf);
  const landing=await cli(['fetch','--tab-id',String(opened.data.result.tab.id),'--candidate','1']);
  assert.equal(landing.ok,false);assert.match(landing.data.result.error,/text\/html, not a document/);
- console.log('PASS: fetch downloads a cookie-bound supplementary file and the citation PDF through the browser, and refuses a page');
+ const nameless=await cli(['fetch','--tab-id',String(opened.data.result.tab.id),'--candidate','2']);
+ assert.equal(nameless.ok,true,JSON.stringify(nameless));assert.equal(nameless.data.result.file.contentType,'application/pdf');
+ assert.deepEqual(await fs.readFile(nameless.data.result.file.path),pdf);
+ console.log('PASS: fetch downloads a cookie-bound supplementary file and the citation PDF through the browser, takes a nameless download for a PDF by its first bytes, and refuses a page');
  // An interstitial holds the save by its DOM even though its title looks like the paper.
  const savesBefore=saves.length;
  const challengePage=await browser.newPage();await challengePage.goto(base+'/challenge');

@@ -1,4 +1,7 @@
 """Contract tests for the real HTTP broker and CLI, without a user's library."""
+import base64
+import json
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -7,6 +10,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from zotero_browser.bridge import BridgeClient, BridgeError, make_server, read_token
+from zotero_browser.launch import launch, load_config, start, windows_script
 
 
 class BrowserBridgeTests(unittest.TestCase):
@@ -261,3 +265,73 @@ class BrowserOptionTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+
+class BrowserLaunchTests(unittest.TestCase):
+    def write(self, folder, data):
+        path = Path(folder) / "launch.json"
+        path.write_text(json.dumps(data))
+        return str(path)
+
+    def test_settings_are_validated(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaises(BridgeError):
+                load_config(str(Path(folder) / "missing.json"))
+            for data in [{"browser": "edge"}, {"browser": "edge", "user_data_dir": "d", "args": "--x"},
+                         {"browser": "edge", "user_data_dir": "d", "args": ["--remote-debugging-port=9222"]},
+                         {"browser": "edge", "user_data_dir": "d", "args": ["--profile-directory=Other"]},
+                         {"browser": "edge", "user_data_dir": "d", "windows": "yes"}]:
+                with self.assertRaises(BridgeError, msg=data):
+                    load_config(self.write(folder, data))
+            config = load_config(self.write(folder, {"browser": "C:\\Edge\\msedge.exe", "user_data_dir": "%LOCALAPPDATA%\\agent"}))
+            self.assertTrue(config["windows"])
+            self.assertFalse(load_config(self.write(folder, {"browser": "/usr/bin/chromium", "user_data_dir": "~/p"}))["windows"])
+
+    def test_windows_script_quotes_each_argument(self):
+        script = windows_script({"browser": "C:\\Program Files\\Edge\\msedge.exe", "user_data_dir": "%LOCALAPPDATA%\\it's",
+                                 "profile_directory": "Profile 1", "args": ["--no-first-run", "--lang=en US"], "windows": True})
+        self.assertIn("'%LOCALAPPDATA%\\it''s'", script)
+        self.assertIn('-ArgumentList @("--user-data-dir=`"$d`"", "--profile-directory=`"$p`"", "--no-first-run", "`"--lang=en US`"")', script)
+        self.assertIn("-like \"*$d*\"", script)
+
+    def test_windows_start_reports_a_running_profile(self):
+        calls = []
+        def run(command, **_):
+            calls.append(command)
+            return subprocess.CompletedProcess(command, 0, stdout="running\r\n", stderr="")
+        config = {"browser": "C:\\msedge.exe", "user_data_dir": "D", "profile_directory": None, "args": [], "windows": True}
+        self.assertFalse(start(config, run=run))
+        self.assertEqual(calls[0][:4], ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand"])
+        self.assertIn("Start-Process", base64.b64decode(calls[0][4]).decode("utf-16-le"))
+        failed = lambda command, **_: subprocess.CompletedProcess(command, 1, stdout="", stderr="denied")
+        with self.assertRaises(BridgeError):
+            start(config, run=failed)
+
+    def test_native_start_skips_a_running_profile(self):
+        with tempfile.TemporaryDirectory() as proc:
+            started = []
+            config = {"browser": "/usr/bin/chromium", "user_data_dir": "/tmp/agent-profile", "profile_directory": "Default",
+                      "args": ["--no-first-run"], "windows": False}
+            self.assertTrue(start(config, popen=lambda command, **_: started.append(command), proc=Path(proc)))
+            self.assertEqual(started[0], ["/usr/bin/chromium", "--user-data-dir=/tmp/agent-profile",
+                                          "--profile-directory=Default", "--no-first-run"])
+            (Path(proc) / "42").mkdir()
+            (Path(proc) / "42" / "cmdline").write_bytes(b"/usr/bin/chromium\0--user-data-dir=/tmp/agent-profile\0")
+            self.assertFalse(start(config, popen=lambda *a, **k: self.fail("started twice"), proc=Path(proc)))
+
+    def test_launch_waits_for_the_connector(self):
+        server = make_server("t" * 40, 0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            client = BridgeClient("t" * 40, server.server_port)
+            config = {"browser": "x", "user_data_dir": "d", "profile_directory": None, "args": [], "windows": False}
+            result = launch(config, client, 0, popen=lambda *a, **k: None, proc=Path("/nonexistent"))
+            self.assertEqual((result["started"], result["connected"]), (True, False))
+            client.request("/poll", {"client": "extension-one"})
+            result = launch(config, client, 0, popen=lambda *a, **k: None, proc=Path("/nonexistent"))
+            self.assertEqual(result, {"started": True, "connected": True})
+        finally:
+            server.shutdown()
+            server.server_close()
+        down = launch(config, BridgeClient("t" * 40, server.server_port), 0, popen=lambda *a, **k: None, proc=Path("/nonexistent"))
+        self.assertIsNone(down["connected"])

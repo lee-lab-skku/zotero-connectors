@@ -86,9 +86,41 @@ Disable Browser CLI and the development extension, then enable the official Conn
 `uv tool uninstall zotero-browser` removes the command.
 Reverting the software leaves the items and files already saved in Zotero as they are.
 
+## Launching the browser profile
+
+`zotero-browser launch` starts the browser profile that holds the paired Connector, then waits until the Connector polls the broker.
+A profile that is already running is left alone, because starting Chromium again with the same data directory would only open another window.
+The result reports `started` and `connected`, and the command exits with status 1 when the Connector did not connect within `--wait` seconds (default 60).
+It needs the broker running and the Connector paired, as in [Setup](#setup).
+
+The profile's location is read from `~/.config/zotero-browser/launch.json`, or the file given with `--config`, because it differs per user and machine:
+
+```json
+{
+  "browser": "/usr/bin/chromium",
+  "user_data_dir": "~/.local/share/zotero-agent-browser",
+  "profile_directory": "Default",
+  "args": ["--no-first-run"]
+}
+```
+
+The fields name the browser and its profile:
+
+- **`browser`** and **`user_data_dir`**: The browser executable and the profile's data directory, both required.
+  A separate data directory keeps the profile apart from the browser's usual one.
+- **`profile_directory`**: The profile folder inside the data directory, if it is not the default.
+- **`args`**: Further browser switches.
+  The profile switches and remote-debugging switches are refused, since a debugging port would let any local process drive the logged-in browser.
+- **`windows`**: Whether the browser is a Windows program started through PowerShell, which is assumed for a path such as `C:\...`.
+  This covers a Windows browser driven from WSL, and environment variables such as `%LOCALAPPDATA%` are expanded on the Windows side.
+
+A running profile is recognized by its data directory in a process's command line: through `/proc` on Linux, and through PowerShell for a Windows browser.
+On other systems the command cannot see a running profile and starts the browser each time.
+
 ## Login and publisher checks
 
 The paired browser must already be running; `--url` opens the tab for you but does not launch the browser process.
+`zotero-browser launch` starts a configured profile, as [Launching the browser profile](#launching-the-browser-profile) describes.
 `zotero-browser open URL` opens a page without saving, and `zotero-browser inspect --tab-id ID` reports its current title, detection state and available translators.
 The Connector waits up to 30 seconds for page detection.
 
@@ -240,7 +272,7 @@ Such extensions are optional browser-environment components; page readiness dete
 
 The Connector owns tab execution and conservative cleanup; the CLI/broker owns transport, job IDs and receipt recovery.
 The caller owns duplicate checks, paper verification, retry limits and deciding when to notify the user or focus a tab.
-A future headless launcher would own browser processes and profiles separately.
+`zotero-browser launch` starts a configured profile but does not manage it afterwards, and headless operation is not provided.
 
 ```sh
 zotero-browser --json save --url https://doi.org/10.1002/pola.11083 --target L4 --background --close-on-success
@@ -342,5 +374,5 @@ It covers the Chromium build only; the Firefox build shares the bridge code but 
 It runs the real translator and attachment pipeline, checks the uploaded bytes and repeat-save behavior, and verifies a PDF failure after metadata creation.
 It also checks empty translations, refused translator requests, translator fallback and the toolbar's unchanged behavior in those cases.
 It reads and searches a fixture page, holds a save on a challenge page found in the DOM, closes a tab and a window, and minimizes a window with `hide`.
-Headless Chromium does not restore a minimized window on `focus`, so that is not checked.
+Headless Chromium does not restore a minimized window on `focus`, so that is not checked, and `launch` is covered only by the command tests.
 It does not write to your Zotero library.

@@ -19,11 +19,12 @@ from zotero_browser.bridge import (
     read_token,
     save_batch,
 )
+from zotero_browser.launch import DEFAULT_LAUNCH_FILE, launch, load_config
 
 COMMAND = "browser"
 SCHEMA_VERSION = 1
 DEFAULT_TOKEN_FILE = "~/.config/zotero-browser/bridge.token"
-ACTIONS = ("serve", "status", "tabs", "targets", "open", "inspect", "read", "find", "focus", "hide",
+ACTIONS = ("serve", "launch", "status", "tabs", "targets", "open", "inspect", "read", "find", "focus", "hide",
            "close", "save", "batch", "result")
 
 
@@ -71,6 +72,12 @@ def run(args):
             server.serve_forever()
         return
     client = BridgeClient(token, args.port)
+    if args.action == "launch":
+        result = launch(load_config(args.config), client, args.wait)
+        if not result["connected"]:
+            _fail(args, result, result["error"], "browser_not_connected")
+        _out(args, result)
+        return
     if getattr(args, "destination", None) or getattr(args, "ready_timeout", 30) != 30:
         capabilities = client.run({"action": "targets"}, args.timeout)["result"]
         required = {"destination"} if getattr(args, "destination", None) else set()
@@ -132,8 +139,11 @@ def build_parser() -> argparse.ArgumentParser:
         bp.add_argument("--json", action="store_true", dest="json_out", default=argparse.SUPPRESS)
         bp.add_argument("--port", type=int, default=DEFAULT_PORT)
         bp.add_argument("--token-file", default=DEFAULT_TOKEN_FILE)
-        if action not in ("serve", "status"):
+        if action not in ("serve", "status", "launch"):
             bp.add_argument("--timeout", type=float, default=120)
+        if action == "launch":
+            bp.add_argument("--config", default=DEFAULT_LAUNCH_FILE, help="JSON file naming the browser and its profile")
+            bp.add_argument("--wait", type=float, default=60, help="Seconds to wait for the Connector to poll the broker (default 60)")
         if action == "batch":
             bp.add_argument("urls", nargs="+", help="Distinct new-publication URLs, after caller duplicate checks")
             bp.add_argument("--target", help="Require this initial selection; without destination, guard every save")

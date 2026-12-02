@@ -1,6 +1,6 @@
 ---
 name: zotero-browser
-description: Save publications into Zotero through the user's own browser with a paired Zotero Connector fork and the `zotero-browser` command - open or reuse a publication tab, run the Connector's toolbar save with the browser's logins, translators and PDF download, batch new papers, move saves to a library or collection, and recover job results. Also reads a tab's citation metadata and supplementary-file links, searches its text, and hides or closes the browser's windows and tabs. Use when a paper or its PDF should be saved through the browser rather than fetched directly, or when `zotero-browser` reports bridge, pairing, CAPTCHA or receipt states.
+description: Save publications into Zotero through the user's own browser with a paired Zotero Connector fork and the `zotero-browser` command - open or reuse a publication tab, run the Connector's toolbar save with the browser's logins, translators and PDF download, batch new papers, move saves to a library or collection, and recover job results. Also reads a tab's citation metadata and supplementary-file links, searches its text, and launches, hides or closes the browser profile's windows and tabs. Use when a paper or its PDF should be saved through the browser rather than fetched directly, or when `zotero-browser` reports bridge, pairing, CAPTCHA or receipt states.
 ---
 
 # Saving to Zotero through the browser Connector
@@ -34,13 +34,14 @@ Confirm these prerequisites before dispatching any browser work:
 - **Pairing**: The Connector is paired in its preferences under Advanced, Browser CLI, with the broker's port and token file contents.
   Never print the token.
 - **Connection**: `zotero-browser --json status` must report `data.connected: true`.
+  If it does not, `zotero-browser --json launch` starts the profile configured in `~/.config/zotero-browser/launch.json` and waits for its Connector.
   Broker and browser must reach the same loopback port.
   From WSL with a Windows browser, check this first, and run the broker and CLI on Windows if it fails.
 - **Options**: A non-default `--port` or `--token-file` must be passed to every related command.
 
 A missing command or connection is a setup blocker, not evidence that a paper is unavailable.
 Use the browser profile that has the required access, because a fresh profile has none of the user's logins.
-`--url` opens a tab in the running browser but does not launch a browser.
+`--url` opens a tab in the running browser but does not launch a browser; only `launch` does.
 
 ## Saving one paper
 

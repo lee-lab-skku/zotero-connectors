@@ -6,6 +6,7 @@ a lost acknowledgement must not create another Zotero item.
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import math
@@ -17,12 +18,14 @@ import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
 PROTOCOL = 1
 DEFAULT_PORT = 23120
 MAX_BODY = 1024 * 1024
+MAX_FILE = 50 * 1024 * 1024
+DEFAULT_FILE_DIR = "~/.cache/zotero-browser/files"
 
 
 class BridgeError(RuntimeError):
@@ -45,7 +48,8 @@ def read_token(path: str, *, create: bool = False) -> str:
 
 
 class Broker:
-    def __init__(self):
+    def __init__(self, file_dir=DEFAULT_FILE_DIR):
+        self.file_dir = Path(file_dir).expanduser()
         self.lock = threading.RLock()
         self.id = str(uuid.uuid4())
         self.jobs: dict[str, dict] = {}
@@ -54,9 +58,9 @@ class Broker:
 
     def submit(self, data):
         action = data.get("action")
-        if action not in ("tabs", "targets", "open", "inspect", "read", "find", "focus", "hide", "close", "save"):
+        if action not in ("tabs", "targets", "open", "inspect", "read", "find", "fetch", "focus", "hide", "close", "save"):
             raise BridgeError("Unknown browser action")
-        if action in ("open", "inspect", "read", "find", "focus", "hide", "close", "save"):
+        if action in ("open", "inspect", "read", "find", "fetch", "focus", "hide", "close", "save"):
             url, tab = data.get("url"), data.get("tab_id")
             if (url is None) == (tab is None):
                 raise BridgeError("Provide exactly one URL or tab_id")
@@ -68,7 +72,7 @@ class Broker:
                     raise BridgeError("URL must be HTTP(S), without embedded credentials")
             elif type(tab) is not int or tab < 0:
                 raise BridgeError("tab_id must be a non-negative integer from browser tabs")
-            if action in ("inspect", "read", "find", "focus", "hide", "close") and url is not None:
+            if action in ("inspect", "read", "find", "fetch", "focus", "hide", "close") and url is not None:
                 raise BridgeError(f"{action} requires an existing tab_id")
             if action == "open" and tab is not None:
                 raise BridgeError("open requires a URL")
@@ -78,6 +82,14 @@ class Broker:
                 raise BridgeError("find text must be 2 to 100 characters")
         elif "text" in data:
             raise BridgeError("text is only for find")
+        if action == "fetch":
+            candidate, pdf = data.get("candidate"), data.get("pdf", False)
+            if type(pdf) is not bool or (candidate is None) != pdf:
+                raise BridgeError("fetch needs exactly one of candidate or pdf")
+            if candidate is not None and (type(candidate) is not int or not 0 <= candidate < 50):
+                raise BridgeError("candidate must be an index into read's supplementary list")
+        elif "candidate" in data or "pdf" in data:
+            raise BridgeError("candidate and pdf are only for fetch")
         if "window" in data and (action != "close" or type(data["window"]) is not bool):
             raise BridgeError("window must be boolean and is only for close")
         if "ready_timeout" in data:
@@ -127,10 +139,45 @@ class Broker:
                 raise BridgeError("Unknown or unclaimed job")
             if not isinstance(result, dict) or type(result.get("ok")) is not bool:
                 raise BridgeError("Malformed Connector result")
-            if job["state"] == "done" and job["result"] != result:
+            if job["state"] == "done" and job["result"] != result and job["result"] != {**result, "file": job.get("file")}:
                 raise BridgeError("Conflicting result for completed job")
+            if job["request"].get("action") == "fetch" and result["ok"]:
+                # The file's place and digest come from the broker, not the extension.
+                if "file" in job:
+                    result = {**result, "file": job["file"]}
+                else:
+                    result = {**result, "ok": False, "error": "Connector reported a download but delivered no file"}
             job.update(state="done", result=result)
             return dict(job)
+
+    def store_file(self, job_id, client, content_type, name, stream, size):
+        """Write a fetch job's download to a private file, once."""
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if not job or client != self.client or job["state"] != "running" or job["request"].get("action") != "fetch":
+                raise BridgeError("Unknown or unclaimed fetch job")
+            if "file" in job:
+                raise BridgeError("This job already delivered its file")
+            if not 0 < size <= MAX_FILE:
+                raise BridgeError("File must be non-empty and at most 50 MB")
+            safe = re.sub(r"[^\w.()+-]", "_", name)[:120].lstrip(".") or "download"
+            self.file_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            path = self.file_dir / f"{job_id[:8]}-{safe}"
+            digest, written = hashlib.sha256(), 0
+            with open(path, "xb", opener=lambda p, flags: os.open(p, flags, 0o600)) as out:
+                while written < size:
+                    chunk = stream.read(min(1 << 20, size - written))
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    digest.update(chunk)
+                    written += len(chunk)
+            if written != size:
+                path.unlink()
+                raise BridgeError("File upload ended early")
+            job["file"] = {"path": str(path), "name": safe, "size": size, "sha256": digest.hexdigest(),
+                           "contentType": content_type}
+            return dict(job["file"])
 
     def get(self, job_id):
         with self.lock:
@@ -144,8 +191,8 @@ class Broker:
                     "jobs": len(self.jobs)}
 
 
-def make_server(token: str, port: int = DEFAULT_PORT):
-    broker = Broker()
+def make_server(token: str, port: int = DEFAULT_PORT, file_dir: str = DEFAULT_FILE_DIR):
+    broker = Broker(file_dir)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -169,6 +216,12 @@ def make_server(token: str, port: int = DEFAULT_PORT):
             if not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + token):
                 return self.send_json(401, {"error": "Invalid bridge token"})
             try:
+                if self.command == "PUT" and self.path.startswith("/files/"):
+                    size = int(self.headers.get("Content-Length", "0"))
+                    name = unquote(self.headers.get("X-File-Name", "download"))
+                    result = broker.store_file(self.path[7:], self.headers.get("X-Bridge-Client"),
+                                               self.headers.get("Content-Type", ""), name, self.rfile, size)
+                    return self.send_json(200, result)
                 data = {}
                 if self.command == "POST":
                     size = int(self.headers.get("Content-Length", "0"))
@@ -195,6 +248,7 @@ def make_server(token: str, port: int = DEFAULT_PORT):
 
         do_GET = dispatch
         do_POST = dispatch
+        do_PUT = dispatch
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.daemon_threads = True

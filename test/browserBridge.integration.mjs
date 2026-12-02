@@ -15,7 +15,8 @@ const tokenFile=path.join(temp,'bridge.token');
 const token='integration-only-token-not-a-real-credential-123456';
 await fs.writeFile(tokenFile, token, {mode:0o600});
 let port=0;
-const broker=spawn(py,['-m','zotero_browser','serve','--port',String(port),'--token-file',tokenFile],{cwd:repo,env:{...process.env,PYTHONPATH:agentSrc},stdio:['ignore','ignore','pipe']});
+const fileDir=path.join(temp,'files');
+const broker=spawn(py,['-m','zotero_browser','serve','--port',String(port),'--token-file',tokenFile,'--file-dir',fileDir],{cwd:repo,env:{...process.env,PYTHONPATH:agentSrc},stdio:['ignore','ignore','pipe']});
 await new Promise((resolve,reject)=>{
  broker.stderr.on('data',d=>{const match=/listening on 127\.0\.0\.1:(\d+)/.exec(String(d));if(match){port=Number(match[1]);resolve();}});
  broker.on('exit',code=>reject(new Error(`Broker exited before startup: ${code}`)));
@@ -40,7 +41,7 @@ const fake=http.createServer(async(req,res)=>{
  const send=(x,status=200)=>{res.statusCode=status;res.end(JSON.stringify(x));};
  if(route.pathname==='/paper'){
   res.setHeader('Content-Type','text/html');res.setHeader('Set-Cookie','access=granted; Path=/; SameSite=Lax');
-  res.end(`<html><head><title>Browser bridge integration paper</title><meta name="citation_title" content="Browser bridge integration paper"><meta name="citation_author" content="Fixture Author"><meta name="citation_date" content="2026"><meta name="citation_journal_title" content="Bridge Test"><meta name="citation_pdf_url" content="${base}/paper.pdf"><meta name="citation_doi" content="10.5555/bridge.1"></head><body>Browser-only PDF<a href="${base}/suppl/paper-sup-0001.pdf?token=fixture-secret">paper-sup-0001-SuppMat.pdf</a><a href="${base}/next">Next article</a><a href="#supporting-information">Supporting Information</a><div style="display:none">Hidden panel describes Movie S1.</div><iframe src="${base}/frame"></iframe>${route.searchParams.has('late')?'<script>setTimeout(()=>{const d=document.createElement("div");d.id="late-ready";document.body.append(d);},1500)</script>':''}</body></html>`);return;
+  res.end(`<html><head><title>Browser bridge integration paper</title><meta name="citation_title" content="Browser bridge integration paper"><meta name="citation_author" content="Fixture Author"><meta name="citation_date" content="2026"><meta name="citation_journal_title" content="Bridge Test"><meta name="citation_pdf_url" content="${base}/paper.pdf"><meta name="citation_doi" content="10.5555/bridge.1"></head><body>Browser-only PDF<a href="${base}/suppl/paper-sup-0001.pdf?token=fixture-secret">paper-sup-0001-SuppMat.pdf</a><a href="${base}/next">Next article</a><a href="${base}/suppl/landing">Supplementary information (HTML)</a><a href="#supporting-information">Supporting Information</a><div style="display:none">Hidden panel describes Movie S1.</div><iframe src="${base}/frame"></iframe>${route.searchParams.has('late')?'<script>setTimeout(()=>{const d=document.createElement("div");d.id="late-ready";document.body.append(d);},1500)</script>':''}</body></html>`);return;
  }
  // A Cloudflare-style interstitial whose title and metadata look like the paper.
  if(route.pathname==='/challenge'){
@@ -54,6 +55,12 @@ const fake=http.createServer(async(req,res)=>{
   if(citationStatus===429)res.setHeader('Retry-After','3600');
   res.setHeader('Content-Type','text/html');res.end('<html><body>Request refused</body></html>');return;
  }
+ // A supplementary file behind the same cookie as the PDF, and a landing page in place of a file.
+ if(route.pathname==='/suppl/paper-sup-0001.pdf'){
+  if(!req.headers.cookie?.includes('access=granted'))return send({error:'browser cookie required'},403);
+  res.setHeader('Content-Type','application/pdf');res.end(pdf);return;
+ }
+ if(route.pathname==='/suppl/landing'){res.setHeader('Content-Type','text/html');res.end('<html><body>Supplementary landing</body></html>');return;}
  if(route.pathname==='/frame'){res.setHeader('Content-Type','text/html');res.end('<html><body>Embedded frame</body></html>');return;}
  if(route.pathname==='/paper.pdf'){
   if(denyPDF || !req.headers.cookie?.includes('access=granted'))return send({error:'browser cookie required'},403);
@@ -156,13 +163,27 @@ try{
  assert.equal(read.ok,true,JSON.stringify(read));const pageInfo=read.data.result.page;
  assert.equal(pageInfo.doi,'10.5555/bridge.1');assert.deepEqual(pageInfo.pdf,{url:base+'/paper.pdf',hasQuery:false});
  assert.deepEqual(pageInfo.citation.citation_title,['Browser bridge integration paper']);
- assert.deepEqual(pageInfo.supplementary,[{text:'paper-sup-0001-SuppMat.pdf',url:base+'/suppl/paper-sup-0001.pdf',hasQuery:true}]);
+ assert.deepEqual(pageInfo.supplementary,[{text:'paper-sup-0001-SuppMat.pdf',url:base+'/suppl/paper-sup-0001.pdf',hasQuery:true},
+  {text:'Supplementary information (HTML)',url:base+'/suppl/landing',hasQuery:false}]);
  assert.deepEqual(pageInfo.challengeMarkers,[]);assert.ok(!JSON.stringify(read).includes('fixture-secret'));
  console.log('PASS: read returns citation meta, DOI, PDF and supplementary candidates without query strings');
  const found=await cli(['find','--tab-id',String(opened.data.result.tab.id),'movie s1']);
  assert.equal(found.ok,true,JSON.stringify(found));assert.equal(found.data.result.count,1);
  assert.equal(found.data.result.excerpts.length,1);assert.match(found.data.result.excerpts[0],/^….*Supporting Information Hidden panel describes Movie S1\.$/);
  console.log('PASS: find counts a phrase in hidden page text and returns its excerpt');
+ assert.equal((await fetch(base+'/suppl/paper-sup-0001.pdf')).status,403);
+ const fetchedFile=await cli(['fetch','--tab-id',String(opened.data.result.tab.id),'--candidate','0']);
+ assert.equal(fetchedFile.ok,true,JSON.stringify(fetchedFile));const file=fetchedFile.data.result.file;
+ assert.equal(path.dirname(file.path),fileDir);assert.ok(file.path.endsWith('paper-sup-0001-SuppMat.pdf'));
+ assert.deepEqual(await fs.readFile(file.path),pdf);assert.equal(file.size,pdf.length);assert.equal(file.contentType,'application/pdf');
+ assert.equal((await fs.stat(file.path)).mode&0o777,0o600);assert.ok(!JSON.stringify(fetchedFile).includes('fixture-secret'));
+ const outDir=path.join(temp,'out');await fs.mkdir(outDir);
+ const fetchedPDF=await cli(['fetch','--tab-id',String(opened.data.result.tab.id),'--pdf','--out',outDir]);
+ assert.equal(fetchedPDF.ok,true,JSON.stringify(fetchedPDF));assert.equal(path.dirname(fetchedPDF.data.result.file.path),outDir);
+ assert.deepEqual(await fs.readFile(fetchedPDF.data.result.file.path),pdf);
+ const landing=await cli(['fetch','--tab-id',String(opened.data.result.tab.id),'--candidate','1']);
+ assert.equal(landing.ok,false);assert.match(landing.data.result.error,/text\/html, not a document/);
+ console.log('PASS: fetch downloads a cookie-bound supplementary file and the citation PDF through the browser, and refuses a page');
  // An interstitial holds the save by its DOM even though its title looks like the paper.
  const savesBefore=saves.length;
  const challengePage=await browser.newPage();await challengePage.goto(base+'/challenge');

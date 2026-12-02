@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
+from pathlib import Path
 
 from zotero_browser.bridge import (
+    DEFAULT_FILE_DIR,
     DEFAULT_PORT,
     BridgeClient,
     BridgeError,
@@ -24,8 +27,8 @@ from zotero_browser.launch import DEFAULT_LAUNCH_FILE, launch, load_config
 COMMAND = "browser"
 SCHEMA_VERSION = 1
 DEFAULT_TOKEN_FILE = "~/.config/zotero-browser/bridge.token"
-ACTIONS = ("serve", "launch", "status", "tabs", "targets", "open", "inspect", "read", "find", "focus", "hide",
-           "close", "save", "batch", "result")
+ACTIONS = ("serve", "launch", "status", "tabs", "targets", "open", "inspect", "read", "find", "fetch", "focus",
+           "hide", "close", "save", "batch", "result")
 
 
 def envelope(data=None, *, ok=True, error=None, code=None):
@@ -63,10 +66,24 @@ def _out(args, result):
         print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
+def _move(source, folder):
+    """Move a fetched file into the caller's folder without replacing a file there."""
+    folder = Path(folder).expanduser()
+    if not folder.is_dir():
+        raise BridgeError(f"--out must be an existing folder; the file stays at {source}")
+    name = Path(source).name.split("-", 1)[-1]
+    target = folder / name
+    stem, suffix, n = target.stem, target.suffix, 1
+    while target.exists():
+        target, n = folder / f"{stem}-{n}{suffix}", n + 1
+    shutil.move(source, target)
+    return str(target)
+
+
 def run(args):
     token = read_token(args.token_file, create=args.action == "serve")
     if args.action == "serve":
-        with make_server(token, args.port) as server:
+        with make_server(token, args.port, args.file_dir) as server:
             print(f"Browser bridge listening on 127.0.0.1:{server.server_port}; "
                   f"pair the Connector using {args.token_file}", file=sys.stderr)
             server.serve_forever()
@@ -110,8 +127,10 @@ def run(args):
                            destination=args.destination, require_pdf=not args.allow_no_pdf)
         elif args.action == "open":
             request["url"] = args.url
-        elif args.action in ("inspect", "read", "find", "focus", "hide", "close"):
+        elif args.action in ("inspect", "read", "find", "fetch", "focus", "hide", "close"):
             request["tab_id"] = args.tab_id
+        if args.action == "fetch":
+            request.update({"pdf": True} if args.pdf else {"candidate": args.candidate})
         if args.action == "find":
             request["text"] = args.text
         if args.action == "close":
@@ -122,6 +141,8 @@ def run(args):
             request["close_on_success"] = args.close_on_success
             request["ready_timeout"] = args.ready_timeout
         result = client.run(request, args.timeout)
+        if args.action == "fetch" and args.out and result.get("result", {}).get("file"):
+            result["result"]["file"]["path"] = _move(result["result"]["file"]["path"], args.out)
     if result.get("result", {}).get("ok") is False:
         _fail(args, result, result["result"].get("error", "Browser save failed"), "browser_save_failed")
     _out(args, result)
@@ -141,6 +162,8 @@ def build_parser() -> argparse.ArgumentParser:
         bp.add_argument("--token-file", default=DEFAULT_TOKEN_FILE)
         if action not in ("serve", "status", "launch"):
             bp.add_argument("--timeout", type=float, default=120)
+        if action == "serve":
+            bp.add_argument("--file-dir", default=DEFAULT_FILE_DIR, help="Private folder for files that fetch downloads")
         if action == "launch":
             bp.add_argument("--config", default=DEFAULT_LAUNCH_FILE, help="JSON file naming the browser and its profile")
             bp.add_argument("--wait", type=float, default=60, help="Seconds to wait for the Connector to poll the broker (default 60)")
@@ -162,8 +185,13 @@ def build_parser() -> argparse.ArgumentParser:
             bp.add_argument("--allow-no-pdf", action="store_true", help="Allow a metadata-only save")
         if action == "open":
             bp.add_argument("url", help="HTTP(S) publication URL to open in the paired browser")
-        if action in ("inspect", "read", "find", "focus", "hide", "close"):
+        if action in ("inspect", "read", "find", "fetch", "focus", "hide", "close"):
             bp.add_argument("--tab-id", type=int, required=True)
+        if action == "fetch":
+            which = bp.add_mutually_exclusive_group(required=True)
+            which.add_argument("--candidate", type=int, help="Index into read's supplementary list, from 0")
+            which.add_argument("--pdf", action="store_true", help="The page's citation_pdf_url")
+            bp.add_argument("--out", help="Existing folder to move the file into; otherwise it stays in the broker's folder")
         if action == "find":
             bp.add_argument("text", help="Phrase to count in the page text (2-100 characters); returns short excerpts")
         if action == "close":

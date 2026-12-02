@@ -323,6 +323,45 @@ test('close removes a tab or its window, and closes the last window only after r
     assert.equal((await bridge.execute({action:'close',tab_id:9})).ok,true);assert.equal(c.removed,9);
 });
 
+function fetchContext({mimeType='application/pdf', bytes=1234, fail}={}) {
+    const c=tabPageContext({meta:[['citation_pdf_url','https://journal.example/doi/pdf/10.1002/x?token=pdf-secret']],
+        links:[['adfm202312345-sup-0001-SuppMat.docx','https://journal.example/action/downloadSupplement?doi=10.1002&file=adfm-sup-0001.docx'],
+            ['Supplementary information PDF','https://journal.example/suppdata/d0/py/d0py1.pdf']]});
+    c.fetched=[];c.uploads=[];
+    c.Zotero.ItemSaver={_fetchAttachment:async(attachment,tab,bypass)=>{
+        c.fetched.push({url:attachment.url,bypass,tab:tab.id});
+        if(fail)throw Error('Attachment download failed with HTTP status 403');
+        attachment.mimeType=mimeType;return new ArrayBuffer(bytes);}};
+    c.fetch=async(url,options)=>{c.uploads.push({url,...options});return {ok:true,status:200};};
+    c.Zotero.BrowserBridge._config={port:23120,token:'t'.repeat(40),client:'client-one'};
+    return c;
+}
+
+test('fetch downloads a listed candidate with the browser session and hands it to the broker', async () => {
+    const c=fetchContext({mimeType:'application/octet-stream'});
+    const result=JSON.parse(JSON.stringify(await c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,candidate:0},'job-1')));
+    assert.equal(result.ok,true);assert.equal(result.contentType,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    assert.deepEqual(c.fetched,[{url:'https://journal.example/action/downloadSupplement?doi=10.1002&file=adfm-sup-0001.docx',bypass:false,tab:9}]);
+    assert.equal(c.uploads.length,1);assert.equal(c.uploads[0].url,'http://127.0.0.1:23120/files/job-1');assert.equal(c.uploads[0].method,'PUT');
+    assert.equal(c.uploads[0].headers['X-File-Name'],'adfm202312345-sup-0001-SuppMat.docx');assert.equal(c.uploads[0].headers['X-Bridge-Client'],'client-one');
+    assert.deepEqual(result.source,{url:'https://journal.example/action/downloadSupplement',hasQuery:true});assert.equal(result.size,1234);
+    const pdf=fetchContext();
+    const fromMeta=await pdf.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,pdf:true},'job-2');
+    assert.equal(fromMeta.ok,true);assert.equal(pdf.fetched[0].url,'https://journal.example/doi/pdf/10.1002/x?token=pdf-secret');
+    assert.equal(pdf.uploads[0].headers['X-File-Name'],'supplementary.pdf');
+    assert.ok(!JSON.stringify(fromMeta).includes('secret'));
+});
+
+test('fetch refuses pages, videos, oversized files and missing candidates without uploading', async () => {
+    for(const [options,request,pattern] of [[{mimeType:'text/html'},{candidate:1},/text\/html, not a document/],
+            [{mimeType:'video/mp4'},{candidate:1},/video\/mp4/],[{bytes:50*1024*1024+1},{candidate:1},/refused a file/],
+            [{},{candidate:2},/no such file/],[{fail:true},{candidate:1},/could not download this file \(HTTP 403\)/]]){
+        const c=fetchContext(options);
+        await assert.rejects(c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,...request},'job'),pattern);
+        assert.equal(c.uploads.length,0);
+    }
+});
+
 test('batch defers multiple-item selectors before invoking a save', async () => {
     const c=backgroundContext();
     c.Zotero.Connector_Browser.getTabInfo=()=>({detectionDone:true,translators:[{label:'Search results',itemType:'multiple'}]});

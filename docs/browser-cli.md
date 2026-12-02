@@ -3,6 +3,7 @@
 This fork adds an opt-in local bridge that lets the `zotero-browser` command invoke the Connector's toolbar save in an open browser tab.
 The browser runs its translators and attachment download code with its own session, cookies, proxy handling and access prompts, and the command receives a save receipt.
 The command does not copy browser credentials or independently download the publisher PDF.
+Files it receives with `fetch` are downloaded by the browser and handed over through the broker.
 The extension changes live in this repository's sources, and the command, its broker and the agent skill live in [`agent/`](../agent/README.md).
 Agents follow the [zotero-browser skill](../agent/skills/zotero-browser/SKILL.md), which covers duplicate checks, retries and verification around these commands.
 
@@ -161,7 +162,7 @@ An unrelated link can also match, such as an author manuscript stored under the 
 Compare them with the page itself before concluding that a paper has no supplementary files.
 `read` neither waits for the page nor clicks anything; its `tab.state` says whether the page was still loading.
 A browser PDF viewer or a page the browser protects from extensions fails with an error.
-`read`, `find`, `hide` and `close` need a Connector from the same commit; an older one answers them with a generic "Browser save failed" error, although nothing was saved.
+`read`, `find`, `fetch`, `hide` and `close` need a Connector from the same commit; an older one answers them with a generic "Browser save failed" error, although nothing was saved.
 
 ## Searching page text
 
@@ -175,10 +176,29 @@ It helps check whether a page mentions a supplementary item, such as "Movie S1",
 Unlike `read`, `find` returns page text, limited to the neighbourhood of the caller's phrase.
 Use it on publication tabs; in a profile that also holds personal tabs, a wrong tab ID could reveal text around the phrase.
 
+## Fetching supplementary files
+
+`zotero-browser fetch --tab-id ID --candidate N` downloads the file behind entry `N`, counted from 0, of the tab's `read` supplementary list.
+`--pdf` downloads the page's `citation_pdf_url` instead.
+The browser downloads it with its own cookies, as the Connector downloads PDFs, and streams it to the broker.
+
+- **What is accepted**: PDF, Word, Excel, PowerPoint, CSV, plain text and ZIP files, non-empty and at most 50 MB.
+  An HTML page, a video or another type is refused, and nothing is stored.
+  A server's `application/octet-stream` is taken as the type that the link's file extension names.
+- **Where it goes**: The broker writes it, readable by the owner only, under `~/.cache/zotero-browser/files`, or `serve --file-dir`.
+  `--out DIR` moves it into an existing folder, adding a number instead of replacing a file of the same name.
+- **What is reported**: `file` with the path, name, size, SHA-256 and content type, all recorded by the broker, plus the link's `source` without its query string.
+
+The caller names a list entry, never a URL, so a process holding the token can fetch only what an open page links to.
+Bot-protection fallbacks that open a window are not used; a refused download fails with its HTTP status.
+
+The file name comes from the link text when that is a file name, as on Wiley's download links, else from the URL.
+The command neither attaches the file nor removes it; attach it with a library tool and delete it afterwards.
+
 ## Transport scope
 
 This transport is disabled until paired.
-It polls an authenticated loopback broker and only supports opening, inspecting, reading, searching, focusing and closing publication tabs, minimizing or closing their windows, listing tabs and targets, and invoking save.
+It polls an authenticated loopback broker and only supports opening, inspecting, reading, searching, focusing and closing publication tabs, downloading files they list, minimizing or closing their windows, listing tabs and targets, and invoking save.
 It neither exports cookies nor accepts arbitrary JavaScript commands.
 Reading, searching and challenge detection run fixed functions in the tab, described in [Reading publication pages](#reading-publication-pages) and [Searching page text](#searching-page-text).
 After the final Zotero target lookup, the Connector rechecks the current tab and detection state before invoking save.
@@ -374,6 +394,6 @@ This starts an isolated Chromium profile, a cookie-protected fixture publisher, 
 It covers the Chromium build only; the Firefox build shares the bridge code but is not exercised by it.
 It runs the real translator and attachment pipeline, checks the uploaded bytes and repeat-save behavior, and verifies a PDF failure after metadata creation.
 It also checks empty translations, refused translator requests, translator fallback and the toolbar's unchanged behavior in those cases.
-It reads and searches a fixture page, holds a save on a challenge page found in the DOM, closes a tab and a window, and minimizes a window with `hide`.
+It reads and searches a fixture page, fetches a cookie-bound supplementary file and refuses a landing page, holds a save on a challenge page found in the DOM, closes a tab and a window, and minimizes a window with `hide`.
 Headless Chromium does not restore a minimized window on `focus`, so that is not checked, and `launch` is covered only by the command tests.
 It does not write to your Zotero library.

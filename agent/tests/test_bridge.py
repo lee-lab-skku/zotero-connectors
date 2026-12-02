@@ -1,5 +1,6 @@
 """Contract tests for the real HTTP broker and CLI, without a user's library."""
 import base64
+import hashlib
 import json
 import subprocess
 import tempfile
@@ -7,15 +8,18 @@ import threading
 import unittest
 from pathlib import Path
 from urllib.error import HTTPError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from zotero_browser.bridge import BridgeClient, BridgeError, make_server, read_token
+from zotero_browser.cli import _move
 from zotero_browser.launch import launch, load_config, start, windows_script
 
 
 class BrowserBridgeTests(unittest.TestCase):
     def setUp(self):
-        self.server = make_server("t" * 40, 0)
+        self.files = tempfile.TemporaryDirectory()
+        self.server = make_server("t" * 40, 0, self.files.name)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.client = BridgeClient("t" * 40, self.server.server_port)
@@ -24,6 +28,7 @@ class BrowserBridgeTests(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
+        self.files.cleanup()
 
     def test_authentication_and_website_origin(self):
         for headers, status in [({}, 401),
@@ -131,6 +136,64 @@ class BrowserBridgeTests(unittest.TestCase):
                 broker.submit(request)
         self.assertEqual(broker.submit({"action": "find", "tab_id": 2, "text": "Movie S1"})["request"]["text"], "Movie S1")
         self.assertIs(broker.submit({"action": "close", "tab_id": 2, "window": True})["request"]["window"], True)
+
+    def put_file(self, job_id, data, client="extension-one", name="paper-sup-0001.pdf", length=None):
+        request = Request(f"{self.client.base}/files/{job_id}", data=data, method="PUT", headers={
+            "Authorization": "Bearer " + "t" * 40, "Content-Type": "application/pdf", "X-Bridge-Client": client,
+            "X-File-Name": quote(name), "Content-Length": str(len(data) if length is None else length)})
+        with urlopen(request) as response:
+            return json.load(response)
+
+    def test_fetch_requests_name_one_listed_file(self):
+        broker = self.server.broker
+        for request in [{"action": "fetch", "tab_id": 1}, {"action": "fetch", "tab_id": 1, "candidate": 0, "pdf": True},
+                        {"action": "fetch", "tab_id": 1, "candidate": 50}, {"action": "fetch", "tab_id": 1, "candidate": "0"},
+                        {"action": "fetch", "url": "https://example.org/a.pdf", "pdf": True},
+                        {"action": "read", "tab_id": 1, "candidate": 0}]:
+            with self.assertRaises(BridgeError, msg=request):
+                broker.submit(request)
+        self.assertEqual(broker.submit({"action": "fetch", "tab_id": 1, "pdf": True})["request"]["pdf"], True)
+
+    def test_fetched_file_is_stored_privately_and_reported_by_the_broker(self):
+        self.client.request("/poll", {"client": "extension-one"})
+        job = self.client.request("/jobs", {"action": "fetch", "tab_id": 3, "candidate": 0})
+        self.client.request("/poll", {"client": "extension-one"})
+        with self.assertRaises(HTTPError):
+            self.put_file(job["id"], b"%PDF-1.4", client="someone-else")
+        with self.assertRaises(HTTPError):
+            self.put_file(job["id"], b"x", length=50 * 1024 * 1024 + 1)
+        stored = self.put_file(job["id"], b"%PDF-1.4 fixture", name="../../evil name.pdf")
+        path = Path(stored["path"])
+        self.assertEqual(path.parent, Path(self.files.name))
+        self.assertTrue(path.name.endswith("evil_name.pdf"))
+        self.assertNotIn("..", path.name.split("-", 1)[1][:2])
+        self.assertEqual(path.read_bytes(), b"%PDF-1.4 fixture")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(stored["sha256"], hashlib.sha256(b"%PDF-1.4 fixture").hexdigest())
+        with self.assertRaises(HTTPError):
+            self.put_file(job["id"], b"%PDF-1.4 again")
+        # The extension's word does not replace the broker's record of the file.
+        self.client.request("/jobs/" + job["id"], {"client": "extension-one", "result": {"ok": True, "file": {"path": "/etc/passwd"}}})
+        self.assertEqual(self.client.wait(job["id"], 1)["result"]["file"], stored)
+
+    def test_fetch_without_a_delivered_file_is_not_success(self):
+        self.client.request("/poll", {"client": "extension-one"})
+        job = self.client.request("/jobs", {"action": "fetch", "tab_id": 3, "pdf": True})
+        self.client.request("/poll", {"client": "extension-one"})
+        self.client.request("/jobs/" + job["id"], {"client": "extension-one", "result": {"ok": True}})
+        self.assertFalse(self.client.wait(job["id"], 1)["result"]["ok"])
+
+    def test_out_folder_receives_the_file_without_replacing_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            first, second = Path(folder) / "abcd1234-s1.pdf", Path(folder) / "efgh5678-s1.pdf"
+            first.write_bytes(b"1")
+            second.write_bytes(b"2")
+            out = Path(folder) / "out"
+            out.mkdir()
+            self.assertEqual(Path(_move(str(first), str(out))).name, "s1.pdf")
+            self.assertEqual(Path(_move(str(second), str(out))).name, "s1-1.pdf")
+            with self.assertRaises(BridgeError):
+                _move(str(out / "s1.pdf"), str(Path(folder) / "missing"))
 
 
 class BrowserBatchTests(unittest.TestCase):

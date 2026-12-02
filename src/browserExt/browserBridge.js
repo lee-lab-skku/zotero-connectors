@@ -113,6 +113,80 @@ Zotero.BrowserBridge = new class {
 
 	FIND_LIMITS = {excerpts: 10, context: 80, count: 1000};
 
+	// Documents and data that supplementary lists offer. Videos are left out:
+	// whether to keep one is a separate decision, and they are often large.
+	FETCH_TYPES = {
+		'application/pdf': 'pdf', 'application/msword': 'doc', 'application/vnd.ms-excel': 'xls',
+		'application/vnd.ms-powerpoint': 'ppt', 'text/csv': 'csv', 'text/plain': 'txt',
+		'application/zip': 'zip', 'application/x-zip-compressed': 'zip',
+		'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+		'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+		'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx'
+	};
+	FETCH_MAX_BYTES = 50 * 1024 * 1024;
+
+	// A name for the file: the link text when it is a file name, as on Wiley's
+	// download links, else the last path segment, else the query's file name.
+	_fileName(url, text, extension) {
+		const plain = /^[\w.()+-]+\.[A-Za-z0-9]{2,5}$/;
+		const candidates = [text, decodeURIComponent(url.pathname.split('/').pop() || '')];
+		for (const value of url.searchParams.values()) candidates.push(value.split('/').pop());
+		const found = candidates.find(name => plain.test(name || '') && name.toLowerCase().endsWith('.' + extension));
+		return found || `supplementary.${extension}`;
+	}
+
+	// Downloads one link that read reported, with the browser's cookies, and
+	// streams it to the broker. The caller names a candidate, never a URL, so a
+	// token holder can only fetch what the page itself links to.
+	async _fetchFile(tab, request, context) {
+		const raw = await this._inject(tab, browserBridgeCollectPage, [this.PAGE_LIMITS]);
+		let href, text = '';
+		if (request.pdf) {
+			href = raw.meta.find(([name]) => name === 'citation_pdf_url')?.[1];
+		}
+		else {
+			const link = raw.links.filter(l => this._safeURL(l.href))[request.candidate];
+			href = link?.href;
+			text = link?.text || '';
+		}
+		if (!href || !this._safeURL(href)) {
+			throw new Error('Connector found no such file on this page; read the tab again and pick a listed candidate');
+		}
+		const url = new URL(href);
+		const attachment = {url: href, referrer: tab.url};
+		let data;
+		try {
+			// Bot-protection bypass can open a window, which a hidden profile must not.
+			data = await Zotero.ItemSaver._fetchAttachment(attachment, tab, false);
+		}
+		catch (error) {
+			const status = /HTTP status (\d+)/.exec(error?.message || '')?.[1];
+			throw new Error(`Connector could not download this file${status ? ` (HTTP ${status})` : ''}; inspect the tab in the browser`);
+		}
+		const size = data?.byteLength || 0;
+		let contentType = String(attachment.mimeType || '').split(';')[0].trim().toLowerCase();
+		const extension = /\.([A-Za-z0-9]{2,5})$/.exec(text)?.[1]?.toLowerCase()
+			|| /\.([A-Za-z0-9]{2,5})$/.exec(url.pathname)?.[1]?.toLowerCase();
+		if (contentType === 'application/octet-stream') {
+			contentType = Object.keys(this.FETCH_TYPES).find(type => this.FETCH_TYPES[type] === extension) || contentType;
+		}
+		if (!this.FETCH_TYPES[contentType]) {
+			throw new Error(`Connector downloaded ${contentType || 'an unknown type'}, not a document or data file; inspect the link in the browser`);
+		}
+		if (!size || size > this.FETCH_MAX_BYTES) {
+			throw new Error(`Connector refused a file of ${size} bytes; files must be non-empty and at most ${this.FETCH_MAX_BYTES} bytes`);
+		}
+		const fileName = this._fileName(url, text, this.FETCH_TYPES[contentType]);
+		const config = this._config;
+		const response = await fetch(`http://127.0.0.1:${config.port}/files/${context.jobId}`, {
+			method: 'PUT', body: data, signal: AbortSignal.timeout(60000),
+			headers: {'Authorization': `Bearer ${config.token}`, 'Content-Type': contentType,
+				'X-Bridge-Client': config.client, 'X-File-Name': encodeURIComponent(fileName)}
+		});
+		if (!response.ok) throw new Error(`Connector could not hand the file to the broker (HTTP ${response.status})`);
+		return {ok: true, tab: this._tabStatus(tab), source: this._safeURL(href), contentType, size};
+	}
+
 	_pageReport(raw) {
 		const citation = {};
 		for (const [name, value] of raw.meta) {
@@ -336,6 +410,11 @@ Zotero.BrowserBridge = new class {
 			const found = await this._inject(tab, browserBridgeFindText, [request.text, this.FIND_LIMITS]);
 			return {ok: true, tab: this._tabStatus(tab), query: request.text, ...found};
 		}
+		if (request.action === 'fetch') {
+			const tab = await browser.tabs.get(request.tab_id);
+			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
+			return this._fetchFile(tab, request, context);
+		}
 		if (request.action === 'open') {
 			return {ok: true, tab: await this._pageState(await this._openOrGet(request, context))};
 		}
@@ -346,7 +425,7 @@ Zotero.BrowserBridge = new class {
 		const target = selected.id ? `C${selected.id}` : `L${selected.libraryID}`;
 		if (request.action === 'targets') {
 			return { ok: true, selected: target, libraryID: selected.libraryID,
-				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout', 'hide', 'read', 'find', 'close', 'dom_challenge'] };
+				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout', 'hide', 'read', 'find', 'close', 'dom_challenge', 'fetch'] };
 		}
 		if (request.action !== 'save') throw new Error('Connector does not support this browser action; update and reload it');
 		if (request.target && request.target !== target) {
@@ -489,6 +568,7 @@ Zotero.BrowserBridge = new class {
 						await browser.storage.local.remove('browserBridgePending');
 						await this._runAfterReport(pending.id);
 					}
+					this._config = config;
 					const response = await this.request(config, '/poll', { client: config.client });
 					if (response.protocol !== 1) throw new Error('Unsupported bridge protocol');
 					if (response.job) {

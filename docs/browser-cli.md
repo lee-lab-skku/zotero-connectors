@@ -418,3 +418,5 @@ It reports a failed Zotero lookup after a save opened its tab as an unknown outc
 It reads and searches a fixture page, fetches a cookie-bound supplementary file and refuses a landing page, holds a save on a challenge page found in the DOM, closes a tab and a window, and minimizes a window with `hide`.
 Headless Chromium does not restore a minimized window on `focus`, so that is not checked, and `launch` is covered only by the command tests.
 It does not write to your Zotero library.
+
+The CI workflow runs the contract tests, the broker and command tests and the integration check on every push, before the upstream browser suite.

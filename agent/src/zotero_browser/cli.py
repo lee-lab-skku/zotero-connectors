@@ -100,7 +100,9 @@ def run(args):
         required = {"destination"} if getattr(args, "destination", None) else set()
         if getattr(args, "ready_timeout", 30) != 30:
             required.add("ready_timeout")
-        if not capabilities.get("ok") or not required.issubset(capabilities.get("capabilities", [])):
+        if not capabilities.get("ok"):
+            raise BridgeError(capabilities.get("error") or "Connector could not list targets; no save was started")
+        if not required.issubset(capabilities.get("capabilities", [])):
             raise BridgeError("Connector does not support the requested save options; update and reload it before saving")
     if args.action == "batch":
         result = save_batch(client, args.urls, args.target, args.interval, args.timeout,

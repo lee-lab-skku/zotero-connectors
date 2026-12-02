@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -41,8 +42,10 @@ def load_config(path: str) -> dict:
         raise BridgeError("args must be a list of strings")
     for arg in args:
         # The profile is chosen by its own fields, and a debugging port would
-        # let any local process drive the logged-in browser.
-        if arg.split("=", 1)[0] in ("--user-data-dir", "--profile-directory") or arg.startswith("--remote-debugging"):
+        # let any local process drive the logged-in browser. Chromium accepts
+        # switches with one or two dashes, a slash on Windows, and any case.
+        name = arg.lstrip("-/").split("=", 1)[0].lower()
+        if name in ("user-data-dir", "profile-directory") or name.startswith("remote-debugging"):
             raise BridgeError(f"args must not contain {arg.split('=', 1)[0]}")
     windows = data.get("windows", bool(WINDOWS_PATH.match(data["browser"])))
     if type(windows) is not bool:
@@ -52,14 +55,15 @@ def load_config(path: str) -> dict:
 
 
 def browser_args(config: dict) -> list[str]:
-    args = [f"--user-data-dir={config['user_data_dir']}"]
+    args = [f"--user-data-dir={os.path.expanduser(config['user_data_dir'])}"]
     if config["profile_directory"]:
         args.append(f"--profile-directory={config['profile_directory']}")
     return args + config["args"]
 
 
 def _ps_quote(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
+    # PowerShell also ends a single-quoted string at typographic single quotes.
+    return "'" + re.sub(r"(['\u2018\u2019\u201a\u201b])", r"\1\1", value) + "'"
 
 
 def windows_script(config: dict) -> str:
@@ -69,22 +73,23 @@ def windows_script(config: dict) -> str:
     own double quotes; otherwise "Profile 1" reaches the browser as two words.
     """
     expand = "[Environment]::ExpandEnvironmentVariables"
-    args = ['--user-data-dir=`"$d`"']
+    # Only single-quoted literals and concatenation: nothing is expanded or
+    # escaped by PowerShell except the two variables named here.
+    args = ["('--user-data-dir=\"' + $d + '\"')"]
     if config["profile_directory"]:
-        args.append('--profile-directory=`"$p`"')
-    for arg in config["args"]:
-        escaped = arg.replace("`", "``").replace('"', '`"').replace("$", "`$")
-        args.append('`"' + escaped + '`"' if " " in arg else escaped)
-    arg_list = ", ".join('"' + a + '"' for a in args)
+        args.append("('--profile-directory=\"' + $p + '\"')")
+    args += [_ps_quote('"' + arg + '"' if " " in arg else arg) for arg in config["args"]]
     return "\n".join([
         f"$b = {expand}({_ps_quote(config['browser'])})",
         f"$d = {expand}({_ps_quote(config['user_data_dir'])})",
         f"$p = {_ps_quote(config['profile_directory'] or '')}",
+        "if (-not (Test-Path -LiteralPath $b -PathType Leaf)) { 'missing'; exit }",
         "$name = Split-Path -Leaf $b",
-        "$running = @(Get-CimInstance Win32_Process -Filter \"Name='$name'\" |"
-        " Where-Object { $_.CommandLine -like \"*$d*\" }).Count",
+        # A substring test, since -like would read [ ] in the path as a pattern.
+        "$running = @(Get-CimInstance Win32_Process -Filter \"Name='$name'\" | Where-Object {"
+        " $_.CommandLine -and $_.CommandLine.IndexOf($d, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count",
         "if ($running -gt 0) { 'running' } else {",
-        f"  Start-Process -FilePath $b -ArgumentList @({arg_list})",
+        f"  Start-Process -FilePath $b -ArgumentList @({', '.join(args)})",
         "  'started'",
         "}",
     ])
@@ -111,13 +116,19 @@ def start(config: dict, *, run=subprocess.run, popen=subprocess.Popen, proc=Path
         except (OSError, subprocess.TimeoutExpired) as error:
             raise BridgeError(f"Could not run PowerShell to start the browser: {error}") from None
         state = out.stdout.strip().splitlines()[-1:] if out.returncode == 0 else []
+        if state == ["missing"]:
+            raise BridgeError("The browser named in the launch settings does not exist")
         if state not in (["running"], ["started"]):
             raise BridgeError("PowerShell did not start the browser; check the launch settings")
         return state == ["started"]
     if _native_running(config, proc):
         return False
+    browser = os.path.expanduser(config["browser"])
+    found = browser if os.sep in browser else shutil.which(browser)
+    if not found or not os.path.isfile(found) or not os.access(found, os.X_OK):
+        raise BridgeError("The browser named in the launch settings does not exist or cannot run")
     try:
-        popen([os.path.expanduser(config["browser"]), *[os.path.expanduser(a) for a in browser_args(config)]],
+        popen([found, *browser_args(config)],
               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
               start_new_session=True)
     except OSError as error:

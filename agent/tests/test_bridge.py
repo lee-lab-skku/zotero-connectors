@@ -353,6 +353,9 @@ class BrowserOptionTests(unittest.TestCase):
             with self.assertRaisesRegex(BridgeError, "update and reload"):
                 run(args)
             client.return_value.run.assert_called_once_with({"action": "targets"}, args.timeout)
+            client.return_value.run.return_value = {"result": {"ok": False, "error": "Open Zotero desktop before using browser CLI saving"}}
+            with self.assertRaisesRegex(BridgeError, "Open Zotero desktop"):
+                run(args)
 
     def test_readiness_timeout_validation_and_batch_forwarding(self):
         from unittest.mock import Mock
@@ -393,12 +396,21 @@ class BrowserLaunchTests(unittest.TestCase):
             self.assertTrue(config["windows"])
             self.assertFalse(load_config(self.write(folder, {"browser": "/usr/bin/chromium", "user_data_dir": "~/p"}))["windows"])
 
+    def test_debugging_and_profile_switches_are_refused_in_any_form(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for arg in ["-remote-debugging-port=9222", "/remote-debugging-pipe", "--Remote-Debugging-Address=0",
+                        "-user-data-dir=x", "/PROFILE-DIRECTORY=y"]:
+                with self.assertRaises(BridgeError, msg=arg):
+                    load_config(self.write(folder, {"browser": "edge", "user_data_dir": "d", "args": [arg]}))
+
     def test_windows_script_quotes_each_argument(self):
-        script = windows_script({"browser": "C:\\Program Files\\Edge\\msedge.exe", "user_data_dir": "%LOCALAPPDATA%\\it's",
+        script = windows_script({"browser": "C:\\Program Files\\Edge\\msedge.exe", "user_data_dir": "%LOCALAPPDATA%\\it's [x]\u2019s",
                                  "profile_directory": "Profile 1", "args": ["--no-first-run", "--lang=en US"], "windows": True})
-        self.assertIn("'%LOCALAPPDATA%\\it''s'", script)
-        self.assertIn('-ArgumentList @("--user-data-dir=`"$d`"", "--profile-directory=`"$p`"", "--no-first-run", "`"--lang=en US`"")', script)
-        self.assertIn("-like \"*$d*\"", script)
+        self.assertIn("'%LOCALAPPDATA%\\it''s [x]\u2019\u2019s'", script)
+        self.assertIn("""-ArgumentList @(('--user-data-dir="' + $d + '"'), ('--profile-directory="' + $p + '"'), '--no-first-run', '"--lang=en US"')""", script)
+        self.assertIn("IndexOf($d, [StringComparison]::OrdinalIgnoreCase)", script)
+        self.assertNotIn("-like", script)
+        self.assertIn("Test-Path -LiteralPath $b -PathType Leaf", script)
 
     def test_windows_start_reports_a_running_profile(self):
         calls = []
@@ -409,36 +421,48 @@ class BrowserLaunchTests(unittest.TestCase):
         self.assertFalse(start(config, run=run))
         self.assertEqual(calls[0][:4], ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand"])
         self.assertIn("Start-Process", base64.b64decode(calls[0][4]).decode("utf-16-le"))
-        failed = lambda command, **_: subprocess.CompletedProcess(command, 1, stdout="", stderr="denied")
-        with self.assertRaises(BridgeError):
-            start(config, run=failed)
+        for stdout, code in [("", 1), ("missing\r\n", 0)]:
+            outcome = lambda command, **_: subprocess.CompletedProcess(command, code, stdout=stdout, stderr="")
+            with self.assertRaises(BridgeError):
+                start(config, run=outcome)
+
+    def fake_browser(self, folder):
+        path = Path(folder) / "chromium"
+        path.write_text("#!/bin/sh\n")
+        path.chmod(0o755)
+        return str(path)
 
     def test_native_start_skips_a_running_profile(self):
-        with tempfile.TemporaryDirectory() as proc:
+        with tempfile.TemporaryDirectory() as proc, tempfile.TemporaryDirectory() as bin_dir:
             started = []
-            config = {"browser": "/usr/bin/chromium", "user_data_dir": "/tmp/agent-profile", "profile_directory": "Default",
+            browser = self.fake_browser(bin_dir)
+            config = {"browser": browser, "user_data_dir": "~/agent-profile", "profile_directory": "Default",
                       "args": ["--no-first-run"], "windows": False}
             self.assertTrue(start(config, popen=lambda command, **_: started.append(command), proc=Path(proc)))
-            self.assertEqual(started[0], ["/usr/bin/chromium", "--user-data-dir=/tmp/agent-profile",
-                                          "--profile-directory=Default", "--no-first-run"])
+            home_profile = str(Path("~/agent-profile").expanduser())
+            self.assertEqual(started[0], [browser, f"--user-data-dir={home_profile}", "--profile-directory=Default", "--no-first-run"])
             (Path(proc) / "42").mkdir()
-            (Path(proc) / "42" / "cmdline").write_bytes(b"/usr/bin/chromium\0--user-data-dir=/tmp/agent-profile\0")
+            (Path(proc) / "42" / "cmdline").write_bytes(f"{browser}\0--user-data-dir={home_profile}\0".encode())
             self.assertFalse(start(config, popen=lambda *a, **k: self.fail("started twice"), proc=Path(proc)))
+            for missing in [str(Path(bin_dir) / "nothing"), "no-such-browser-on-path"]:
+                with self.assertRaises(BridgeError):
+                    start({**config, "browser": missing}, popen=lambda *a, **k: self.fail("started"), proc=Path("/nonexistent"))
 
     def test_launch_waits_for_the_connector(self):
         server = make_server("t" * 40, 0)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        try:
-            client = BridgeClient("t" * 40, server.server_port)
-            config = {"browser": "x", "user_data_dir": "d", "profile_directory": None, "args": [], "windows": False}
-            result = launch(config, client, 0, popen=lambda *a, **k: None, proc=Path("/nonexistent"))
-            self.assertEqual((result["started"], result["connected"]), (True, False))
-            client.request("/poll", {"client": "extension-one"})
-            result = launch(config, client, 0, popen=lambda *a, **k: None, proc=Path("/nonexistent"))
-            self.assertEqual(result, {"started": True, "connected": True})
-        finally:
-            server.shutdown()
-            server.server_close()
-        down = launch(config, BridgeClient("t" * 40, server.server_port), 0, popen=lambda *a, **k: None, proc=Path("/nonexistent"))
-        self.assertIsNone(down["connected"])
+        with tempfile.TemporaryDirectory() as bin_dir:
+            config = {"browser": self.fake_browser(bin_dir), "user_data_dir": "d", "profile_directory": None, "args": [], "windows": False}
+            try:
+                client = BridgeClient("t" * 40, server.server_port)
+                result = launch(config, client, 0, popen=lambda *a, **k: None, proc=Path("/nonexistent"))
+                self.assertEqual((result["started"], result["connected"]), (True, False))
+                client.request("/poll", {"client": "extension-one"})
+                result = launch(config, client, 0, popen=lambda *a, **k: None, proc=Path("/nonexistent"))
+                self.assertEqual(result, {"started": True, "connected": True})
+            finally:
+                server.shutdown()
+                server.server_close()
+            down = launch(config, BridgeClient("t" * 40, server.server_port), 0, popen=lambda *a, **k: None, proc=Path("/nonexistent"))
+            self.assertIsNone(down["connected"])

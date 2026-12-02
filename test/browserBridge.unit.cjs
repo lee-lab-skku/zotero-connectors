@@ -388,6 +388,33 @@ test('broker requests are signed without the token and need the broker proof', a
     await assert.rejects(c.Zotero.BrowserBridge.request(config,'/status'),/not from the paired broker/);
 });
 
+test('returned text and referrers do not carry query strings', async () => {
+    const c=tabPageContext({url:'https://journal.example/doi/10.1/x?session=tabsecret',
+        meta:[['citation_title','See https://journal.example/x?token=metasecret for data'],['citation_pdf_url','https://cdn.example/p.pdf?sig='+'s'.repeat(1000)]],
+        links:[['https://files.example/supplementary/data.zip?auth=linksecret','https://files.example/supplementary/data.zip?auth=linksecret']],
+        text:[{value:'Download from https://files.example/supplementary/data.zip?auth=textsecret now'}]});
+    const read=JSON.parse(JSON.stringify(await c.Zotero.BrowserBridge.execute({action:'read',tab_id:9})));
+    assert.equal(read.page.supplementary[0].text,'https://files.example/supplementary/data.zip');
+    assert.equal(read.page.citation.citation_title[0],'See https://journal.example/x for data');
+    const found=JSON.parse(JSON.stringify(await c.Zotero.BrowserBridge.execute({action:'find',tab_id:9,text:'download'})));
+    assert.match(found.excerpts[0],/https:\/\/files\.example\/supplementary\/data\.zip now/);
+    assert.ok(!/secret/.test(JSON.stringify([read,found])));
+    // fetch sends another site only the page's origin, and the PDF URL whole.
+    c.tab.url='https://journal.example/doi/10.1/x?session=tabsecret';const seen=[];
+    c.Zotero.ItemSaver={_fetchAttachment:async attachment=>{seen.push({...attachment});attachment.mimeType='application/pdf';return new ArrayBuffer(4);}};
+    c.fetch=async(url,options)=>brokerReply('t'.repeat(40),options.headers,200,'{}');
+    c.Zotero.BrowserBridge._config={port:1,token:'t'.repeat(40),client:'c'};
+    await c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,candidate:0},'job');
+    await c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,pdf:true},'job2');
+    assert.equal(seen[0].referrer,'https://journal.example/');
+    assert.equal(seen[1].url,'https://cdn.example/p.pdf?sig='+'s'.repeat(1000));
+});
+
+test('an unknown tab ID is reported as such', async () => {
+    const c=context();c.browser.tabs.get=async()=>{throw Error('No tab with id: 5.');};
+    await assert.rejects(c.Zotero.BrowserBridge.execute({action:'read',tab_id:5}),/^Error: Select an open tab; no tab has this ID/);
+});
+
 test('reload restarts the Connector only after its result is reported', async () => {
     const c=context();let reloaded=0;
     c.browser.runtime={reload:()=>{reloaded++;},getManifest:()=>({version:'5.0.999'})};

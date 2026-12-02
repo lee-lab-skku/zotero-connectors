@@ -18,7 +18,9 @@ function browserBridgeCollectPage(limits) {
 			truncated = true;
 			continue;
 		}
-		meta.push([name, clip(element.getAttribute('content'))]);
+		// A PDF URL can carry a long signature, which fetch --pdf needs whole.
+		const content = element.getAttribute('content');
+		meta.push([name, name === 'citation_pdf_url' ? String(content || '').trim().slice(0, limits.url) : clip(content)]);
 	}
 	const supplementary = new RegExp(limits.supplementary, 'i');
 	const links = [], seen = new Set();
@@ -94,7 +96,7 @@ Zotero.BrowserBridge = new class {
 	// Link text or path words that publishers use for supplementary files, such as
 	// Wiley's "-sup-0001-" names, ACS and PNAS "suppl_file", RSC "suppdata" and
 	// Elsevier "mmc1". Matches are candidates for the caller to verify.
-	PAGE_LIMITS = {meta: 400, perName: 50, links: 50, text: 300,
+	PAGE_LIMITS = {meta: 400, perName: 50, links: 50, text: 300, url: 4000,
 		supplementary: 'supplement|supporting[\\s_-]*info|\\bESI\\b|suppl_file|suppdata|downloadSupplement'
 			+ '|\\bmmc\\d+|sup-\\d{3,4}|_si_\\d+|extended[\\s_-]*data|source[\\s_-]*data|appendix'};
 
@@ -153,7 +155,10 @@ Zotero.BrowserBridge = new class {
 			throw new Error('Connector found no such file on this page; read the tab again and pick a listed candidate');
 		}
 		const url = new URL(href);
-		const attachment = {url: href, referrer: tab.url};
+		// As upstream does, another site gets only the page's origin as referrer,
+		// since the tab's query string can carry an access token.
+		const page = new URL(tab.url);
+		const attachment = {url: href, referrer: page.origin === url.origin ? tab.url : page.origin + '/'};
 		let data;
 		try {
 			// Bot-protection bypass can open a window, which a hidden profile must not.
@@ -188,11 +193,20 @@ Zotero.BrowserBridge = new class {
 		return {ok: true, tab: this._tabStatus(tab), source: this._safeURL(href), contentType, size};
 	}
 
+	// Shortens URLs written inside returned text, such as link text that is its
+	// own address, to origin and path like every returned URL.
+	_scrub(text) {
+		return String(text).replace(/https?:\/\/[^\s"'<>]+/gi, (found) => {
+			const url = this._safeURL(found);
+			return url ? url.url : found;
+		});
+	}
+
 	_pageReport(raw) {
 		const citation = {};
 		for (const [name, value] of raw.meta) {
 			const url = /^https?:\/\//i.test(value) ? this._safeURL(value) : null;
-			(citation[name] = citation[name] || []).push(url ? url.url : value);
+			(citation[name] = citation[name] || []).push(url ? url.url : this._scrub(value));
 		}
 		let doi = null;
 		for (const name of ['citation_doi', 'prism.doi', ...Object.keys(citation).filter(n => n.startsWith('dc.identifier'))]) {
@@ -206,7 +220,7 @@ Zotero.BrowserBridge = new class {
 		const supplementary = [];
 		for (const link of raw.links) {
 			const url = this._safeURL(link.href);
-			if (url) supplementary.push({text: link.text, ...url});
+			if (url) supplementary.push({text: this._scrub(link.text), ...url});
 		}
 		return {citation, doi, pdf: pdf ? this._safeURL(pdf[1]) : null, supplementary, truncated: !!raw.truncated};
 	}
@@ -249,6 +263,15 @@ Zotero.BrowserBridge = new class {
 	async request(config, path, data) {
 		const body = new TextEncoder().encode(data === undefined ? '' : JSON.stringify(data));
 		return this._send(config, data === undefined ? 'GET' : 'POST', path, body, {'Content-Type': 'application/json'});
+	}
+
+	async _getTab(id) {
+		try {
+			return await browser.tabs.get(id);
+		}
+		catch (_) {
+			throw new Error('Select an open tab; no tab has this ID, so list them with zotero-browser tabs');
+		}
 	}
 
 	_tabStatus(tab) {
@@ -301,7 +324,7 @@ Zotero.BrowserBridge = new class {
 			context.createdTabId = tab.id;
 		}
 		else {
-			tab = await browser.tabs.get(request.tab_id);
+			tab = await this._getTab(request.tab_id);
 		}
 		const seconds = request.ready_timeout ?? 30;
 		if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0.5 || seconds > 120) {
@@ -392,7 +415,7 @@ Zotero.BrowserBridge = new class {
 			}) };
 		}
 		if (request.action === 'focus') {
-			const tab = await browser.tabs.get(request.tab_id);
+			const tab = await this._getTab(request.tab_id);
 			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
 			await browser.tabs.update(tab.id, {active: true});
 			await browser.windows.update(tab.windowId, {focused: true});
@@ -401,7 +424,7 @@ Zotero.BrowserBridge = new class {
 		if (request.action === 'hide') {
 			// Minimizing keeps the page and its state in the same process, so
 			// focus can show a challenge to the user later without a reload.
-			const tab = await browser.tabs.get(request.tab_id);
+			const tab = await this._getTab(request.tab_id);
 			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
 			await browser.windows.update(tab.windowId, {state: 'minimized'});
 			const window = await browser.windows.get(tab.windowId);
@@ -409,7 +432,7 @@ Zotero.BrowserBridge = new class {
 				...(window.state === 'minimized' ? {} : {error: 'Connector could not minimize the window holding this tab'})};
 		}
 		if (request.action === 'close') {
-			const tab = await browser.tabs.get(request.tab_id);
+			const tab = await this._getTab(request.tab_id);
 			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
 			const page = this._tabStatus(tab);
 			const windows = await browser.windows.getAll({windowTypes: ['normal']});
@@ -429,25 +452,26 @@ Zotero.BrowserBridge = new class {
 			return {ok: true, tab: {...page, closed: true}};
 		}
 		if (request.action === 'inspect') {
-			const tab = await browser.tabs.get(request.tab_id);
+			const tab = await this._getTab(request.tab_id);
 			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
 			return {ok: true, tab: await this._pageState(tab)};
 		}
 		if (request.action === 'read') {
-			const tab = await browser.tabs.get(request.tab_id);
+			const tab = await this._getTab(request.tab_id);
 			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
 			const raw = await this._inject(tab, browserBridgeCollectPage, [this.PAGE_LIMITS]);
 			const challenge = await this._inject(tab, browserBridgeFindChallenge);
 			return {ok: true, tab: this._tabStatus(tab), page: {...this._pageReport(raw), challengeMarkers: challenge.markers}};
 		}
 		if (request.action === 'find') {
-			const tab = await browser.tabs.get(request.tab_id);
+			const tab = await this._getTab(request.tab_id);
 			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
 			const found = await this._inject(tab, browserBridgeFindText, [request.text, this.FIND_LIMITS]);
-			return {ok: true, tab: this._tabStatus(tab), query: request.text, ...found};
+			return {ok: true, tab: this._tabStatus(tab), query: request.text, ...found,
+				excerpts: found.excerpts.map(excerpt => this._scrub(excerpt))};
 		}
 		if (request.action === 'fetch') {
-			const tab = await browser.tabs.get(request.tab_id);
+			const tab = await this._getTab(request.tab_id);
 			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
 			return this._fetchFile(tab, request, context);
 		}

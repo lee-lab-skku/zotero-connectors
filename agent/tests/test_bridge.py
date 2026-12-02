@@ -146,6 +146,21 @@ class BrowserBatchTests(unittest.TestCase):
         self.assertEqual([len(report[k]) for k in ["completed", "deferred", "failed", "unattempted"]], [1, 1, 0, 0])
         self.assertFalse(report["stopped"])
 
+    def test_batch_stops_after_a_refused_translator_request(self):
+        from unittest.mock import Mock, patch
+
+        from zotero_browser.bridge import save_batch
+        client = Mock()
+        client.request.side_effect = lambda path, data=None: {"connected": True} if path == "/status" else {"id": data["url"]}
+        refused = {"ok": False, "state": "translator_failed", "httpStatus": 429, "desktopSaved": False,
+                   "tab": {"id": 1, "closed": False}}
+        client.wait.side_effect = [{"result": refused}]
+        with patch("zotero_browser.bridge.time.sleep"):
+            report = save_batch(client, ["https://example.org/a", "https://example.org/b"], "L4")
+        self.assertTrue(report["stopped"])
+        self.assertEqual(report["failed"][0]["result"]["httpStatus"], 429)
+        self.assertEqual(report["unattempted"], ["https://example.org/b"])
+
     def test_batch_timeout_retains_job_and_stops_without_resubmission(self):
         from unittest.mock import Mock
 

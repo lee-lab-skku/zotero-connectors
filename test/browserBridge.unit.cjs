@@ -320,6 +320,38 @@ test('an empty toolbar translation keeps the upstream completed session', async 
     assert.equal(saved, true);
     assert.equal(page.sessionDetails.id, 'fresh-session');
 });
+test('a failed CLI PDF translation saves no webpage item and reports the HTTP status', async () => {
+    const {c, page} = pageContext([]);
+    c.Zotero.RemoteTranslate.translate = async () => {
+        throw new Error('HTTP request to https://journal.example/citation rejected with status 403');
+    };
+    let webpage = false;
+    page.saveAsWebpage = async () => { webpage = true; };
+    await assert.rejects(page.onTranslate('t',{cliSave:true,requirePdf:true,fallbackOnFailure:true}),
+        error => error.code === 'translator_failed' && error.httpStatus === 403);
+    assert.equal(webpage, false);
+    assert.deepEqual(Object.keys(page.sessionDetails), []);
+});
+test('a failed CLI translation without a PDF requirement keeps the webpage fallback', async () => {
+    const {c, page} = pageContext([]);
+    c.Zotero.RemoteTranslate.translate = async () => { throw new Error('translator failed'); };
+    c.Zotero.getString = name => name;
+    let webpage = false;
+    page.saveAsWebpage = async () => { webpage = true; };
+    await page.onTranslate('t',{cliSave:true,requirePdf:false,fallbackOnFailure:true});
+    assert.equal(webpage, true);
+});
+test('a refused translator request is reported as a stopping state that keeps the created tab', async () => {
+    const c=backgroundContext();
+    c.Zotero.Connector_Browser.onZoteroButtonElementClick=async(_tab,options)=>{
+        assert.equal(options.requirePdf,true);
+        const e=Error('HTTP request rejected with status 429');e.code='translator_failed';e.httpStatus=429;throw e;
+    };
+    const result=await c.Zotero.BrowserBridge.execute(backgroundSave);
+    assert.equal(result.ok,false);assert.equal(result.state,'translator_failed');assert.equal(result.httpStatus,429);
+    assert.equal(result.desktopSaved,false);assert.match(result.error,/HTTP 429/);
+    assert.equal(result.tab.id,9);assert.equal(result.tab.closed,false);assert.equal(c.removed,undefined);
+});
 test('no items is reported as a retryable state that keeps the created tab', async () => {
     const c=backgroundContext();
     c.Zotero.Connector_Browser.onZoteroButtonElementClick=async()=>{const e=Error('Connector translator returned no items');e.code='no_items';throw e;};

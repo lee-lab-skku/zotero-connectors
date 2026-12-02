@@ -32,7 +32,7 @@ function makePDF() {
  return Buffer.from(data+`trailer<</Size ${objects.length+1}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`);
 }
 const pdf=makePDF();
-let base, uploads=[], saves=[], cookieFetches=0, denyPDF=false, selectedLibrary=4, moves=[];
+let base, uploads=[], saves=[], snapshots=[], citationStatus=429, cookieFetches=0, denyPDF=false, selectedLibrary=4, moves=[];
 const fake=http.createServer(async(req,res)=>{
  const buffers=[];for await(const b of req)buffers.push(b); const bytes=Buffer.concat(buffers);
  res.setHeader('X-Zotero-Version','10.0.0');res.setHeader('Content-Type','application/json');
@@ -41,6 +41,13 @@ const fake=http.createServer(async(req,res)=>{
  if(route.pathname==='/paper'){
   res.setHeader('Content-Type','text/html');res.setHeader('Set-Cookie','access=granted; Path=/; SameSite=Lax');
   res.end(`<html><head><title>Browser bridge integration paper</title><meta name="citation_title" content="Browser bridge integration paper"><meta name="citation_author" content="Fixture Author"><meta name="citation_date" content="2026"><meta name="citation_journal_title" content="Bridge Test"><meta name="citation_pdf_url" content="${base}/paper.pdf"></head><body>Browser-only PDF<iframe src="${base}/frame"></iframe>${route.searchParams.has('late')?'<script>setTimeout(()=>{const d=document.createElement("div");d.id="late-ready";document.body.append(d);},1500)</script>':''}</body></html>`);return;
+ }
+ // A citation export answers RIS, or an HTML error page when the publisher refuses it.
+ if(route.pathname==='/citation'){
+  res.statusCode=citationStatus;
+  if(citationStatus===200){res.setHeader('Content-Type','application/x-research-info-systems');res.end('TY  - JOUR\nER  - \n');return;}
+  if(citationStatus===429)res.setHeader('Retry-After','3600');
+  res.setHeader('Content-Type','text/html');res.end('<html><body>Request refused</body></html>');return;
  }
  if(route.pathname==='/frame'){res.setHeader('Content-Type','text/html');res.end('<html><body>Embedded frame</body></html>');return;}
  if(route.pathname==='/paper.pdf'){
@@ -52,6 +59,7 @@ const fake=http.createServer(async(req,res)=>{
  case '/connector/getSelectedCollection':return send({id:null,libraryID:selectedLibrary,libraryName:'Fixture Group',libraryEditable:true,filesEditable:true,editable:true,targets:[{id:'L4',name:'Fixture Group',level:0,filesEditable:true},{id:'L5',name:'Destination',level:0,filesEditable:true}]});
  case '/connector/updateSession': {const data=JSON.parse(bytes); moves.push(data);selectedLibrary=Number(data.target.slice(1));return send({});}
  case '/connector/saveItems':saves.push(JSON.parse(bytes));return send({items:JSON.parse(bytes).items},201);
+ case '/connector/saveSnapshot':snapshots.push(JSON.parse(bytes));return send({},201);
  case '/connector/saveAttachment':uploads.push(bytes);return send({});
  case '/connector/hasAttachmentResolvers':return send(false);
  case '/connector/getTranslators':return send([]);
@@ -68,7 +76,7 @@ try{
  const target=await browser.waitForTarget(t=>t.type()==='service_worker',{timeout:20000}); const worker=await target.worker();
  await worker.evaluate(async()=>{await Zotero.initDeferred.promise; await Zotero.Translators.init(); for(let n=0;n<300 && Zotero.Prefs.get('lastVersion')!==Zotero.version;n++) await new Promise(r=>setTimeout(r,100));});
  const meta={translatorID:'2f22f127-101f-4f9a-b498-999999999999',label:'Bridge fixture',creator:'Test',target:'^http://127\\.0\\.0\\.1:',minVersion:'3.0',maxVersion:'',priority:1,inRepository:true,translatorType:4,browserSupport:'gcsibv',lastUpdated:'2026-10-12 00:00:00'};
- const translatorCode=JSON.stringify(meta)+'\nfunction detectWeb(doc,url){if(url.includes("/frame"))return false;if(url.includes("late=1")&&!doc.querySelector("#late-ready")){Zotero.monitorDOMChanges(doc.body);return false;}return "journalArticle";}\nfunction doWeb(doc,url){if(url.includes("empty=1"))return;var item=new Zotero.Item("journalArticle");item.title="Browser bridge integration paper";item.url=url;item.attachments=[{title:"Full Text PDF",url:url.replace("/paper","/paper.pdf"),mimeType:"application/pdf"}];item.complete();}';
+ const translatorCode=JSON.stringify(meta)+'\nfunction detectWeb(doc,url){if(url.includes("/frame"))return false;if(url.includes("late=1")&&!doc.querySelector("#late-ready")){Zotero.monitorDOMChanges(doc.body);return false;}return "journalArticle";}\nasync function doWeb(doc,url){if(url.includes("empty=1"))return;if(url.includes("citation=1")){var ris=await requestText(url.split("/paper")[0]+"/citation");if(!ris.startsWith("TY  -"))return;}var item=new Zotero.Item("journalArticle");item.title="Browser bridge integration paper";item.url=url;item.attachments=[{title:"Full Text PDF",url:url.replace("/paper","/paper.pdf"),mimeType:"application/pdf"}];item.complete();}';
  await worker.evaluate(async({base,meta,translatorCode,token,port})=>{
   await Zotero.Prefs.set('connector.url',base+'/');await Zotero.Prefs.set('firstUse',false);
   await Zotero.Prefs.set('translatorMetadata',[meta]);
@@ -181,6 +189,32 @@ try{
  const afterToolbar=await cli(['save','--tab-id',String(emptyID),'--target','L4','--timeout','30']);
  assert.equal(afterToolbar.data.result.state,'no_items',JSON.stringify(afterToolbar));assert.equal(saves.length,savesBeforeEmpty+1);
  console.log('PASS: empty translation saves nothing, keeps its tab and retries without a reload, also after an empty toolbar save');
+ // A refused translator request saves nothing in place of a PDF and keeps the tab for a retry.
+ const waitDetected=async id=>worker.evaluate(async id=>{for(let n=0;n<100;n++){if(Zotero.Connector_Browser.getTabInfo(id).translators?.length)return;await new Promise(r=>setTimeout(r,100));}throw Error('detection timeout');},id);
+ selectedLibrary=4;
+ for(const status of [403,429]){
+  citationStatus=status;const s0=saves.length,n0=snapshots.length;
+  const refused=await cli(['save','--url',base+'/paper?citation=1&status='+status,'--target','L4','--background','--close-on-success','--timeout','30']);
+  assert.equal(refused.ok,false,JSON.stringify(refused));assert.equal(refused.data.result.state,'translator_failed',JSON.stringify(refused));
+  assert.equal(refused.data.result.httpStatus,status,JSON.stringify(refused));assert.equal(refused.data.result.desktopSaved,false);
+  assert.equal(refused.data.result.tab.closed,false);assert.equal(saves.length,s0);assert.equal(snapshots.length,n0);
+  if(status===403){
+   citationStatus=200;
+   const retried=await cli(['save','--tab-id',String(refused.data.result.tab.id),'--target','L4','--timeout','30']);
+   assert.equal(retried.ok,true,JSON.stringify(retried));assert.equal(retried.data.result.sessionReused,false);assert.equal(saves.length,s0+1);
+  }
+ }
+ console.log('PASS: refused translator request (403, and 429 beyond the backoff limit) saves nothing, reports its status and retries on the same tab');
+ // The toolbar keeps upstream's fallback to a webpage save.
+ citationStatus=403;
+ const toolbarPage=await browser.newPage();await toolbarPage.goto(base+'/paper?citation=1&toolbar=1');
+ const toolbarID=await worker.evaluate(async u=>(await browser.tabs.query({})).find(t=>t.url===u).id,base+'/paper?citation=1&toolbar=1');
+ await waitDetected(toolbarID);
+ const snapshotsBeforeToolbar=snapshots.length,savesBeforeToolbar=saves.length;
+ await worker.evaluate(async id=>Zotero.Connector_Browser.onZoteroButtonElementClick(await browser.tabs.get(id)),toolbarID);
+ for(let n=0;n<100 && snapshots.length===snapshotsBeforeToolbar;n++) await new Promise(r=>setTimeout(r,100));
+ assert.equal(snapshots.length,snapshotsBeforeToolbar+1);assert.equal(saves.length,savesBeforeToolbar);
+ console.log('PASS: toolbar keeps the webpage fallback for a failed translator');
  console.log('PASS: CLI batch saves both PDFs and closes only generated tabs');
  console.log('PASS: background PDF save and cleanup, focus preservation, failed tab retention and explicit focus');
  console.log('PASS: actual translator, cookie-bound PDF, binary upload, repeat safety, failed-PDF receipt, ordinary toolbar save and URL-driven opening/saving');

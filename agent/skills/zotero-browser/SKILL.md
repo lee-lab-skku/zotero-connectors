@@ -73,6 +73,7 @@ The flags and results behave as follows:
   Nothing new was saved, and the receipt is that earlier session's.
 - **Timeouts**: A CLI timeout does not cancel the job.
   Recover its outcome with `zotero-browser result JOB_ID` and never submit a second save for it.
+  A translator request refused with HTTP 429 is retried with backoff for up to several minutes, which commonly outlasts `--timeout`.
   The broker keeps results only while it runs.
 - **Serialized jobs**: The broker runs one job at a time, so `inspect` and `focus` wait behind a running save.
   Ask the user to visit that tab directly meanwhile.
@@ -94,6 +95,9 @@ These states create no item:
   This is a title heuristic, not a diagnosis of access rights or the challenge provider.
 - **`state: no_items`**: The save started, but the translator returned no items, so nothing reached Zotero.
   The page may not have finished filling in; `inspect` the same tab and save it again with `--tab-id` once it has settled.
+- **`state: translator_failed`**: The translator failed, and a PDF save does not fall back to a webpage item, so nothing reached Zotero.
+  With `httpStatus` 403 or 429 the publisher refused the request, often for the next papers too.
+  Stop saving from that publisher, check access or wait, then retry the same tab with `--tab-id`.
 
 If a CAPTCHA is visibly in progress or reported as active, defer that tab and do not save it or include it in a batch.
 A helper starting work, an enabled save button, a detected translator, or `inspect` reporting `ready` does not show that the challenge cleared.

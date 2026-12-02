@@ -99,6 +99,14 @@ It also clears the page session, so `save --tab-id` on the same tab translates a
 A CLI save on a page whose earlier toolbar save had no items likewise translates again instead of reopening that session.
 Check the library for duplicates before a new save.
 
+A translator that fails, for example because the publisher refused its citation request, is reported as `state: translator_failed`.
+The result carries `httpStatus` when the refusal had one.
+For a PDF save the Connector does not fall back to a webpage item, so nothing reaches Zotero, and the page session is cleared for a retry on the same tab.
+Saves with `--allow-no-pdf` and toolbar clicks keep the upstream fallback to a webpage save.
+A refusal with HTTP 403 or 429 usually affects the next papers from that publisher as well, so check access or wait before retrying.
+Zotero retries a translator request refused with HTTP 429 up to ten times with growing delays, unless its `Retry-After` exceeds 64 seconds.
+Such a save can take several minutes and outlast `--timeout`; recover it with `zotero-browser result`.
+
 On timeout the CLI reports a job ID and leaves that job running:
 
 ```sh
@@ -173,6 +181,7 @@ The JSON envelope's `data` contains `completed`, `deferred`, `failed`, `unattemp
 Any incomplete batch returns `ok: false` and exit code 1 while preserving all outcomes.
 A timeout or unknown save outcome stops new submissions and retains the original job ID for `zotero-browser result`.
 A shared setup or destination failure also stops the pass rather than repeating it for every paper.
+So does `translator_failed`, which has no desktop save and often means the publisher is refusing requests.
 An unexpected prompt inside an already-running translator/download may therefore stop a batch: this is not cancellation or a guarantee of fully unattended execution.
 The broker serializes commands, so a still-running save also queues `focus`/`inspect`; ask the user to visit that tab directly while recovering the original result.
 
@@ -241,4 +250,5 @@ PYTHON=/path/to/python3 node test/browserBridge.integration.mjs
 
 This starts an isolated Chromium profile, a cookie-protected fixture publisher, a mock Zotero endpoint and the actual broker.
 It runs the real translator and attachment pipeline, checks the uploaded bytes and repeat-save behavior, and verifies a PDF failure after metadata creation.
+It also checks empty translations, refused translator requests and the toolbar's unchanged behavior in those cases.
 It does not write to your Zotero library.

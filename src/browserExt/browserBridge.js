@@ -173,7 +173,8 @@ Zotero.BrowserBridge = new class {
 		}
 		let saved;
 		try {
-			saved = await Zotero.Connector_Browser.onZoteroButtonElementClick(tab, { cliSave: true });
+			saved = await Zotero.Connector_Browser.onZoteroButtonElementClick(tab,
+				{ cliSave: true, requirePdf: request.require_pdf !== false });
 		}
 		catch (error) {
 			// Page saving stopped before writing and cleared its session, so the
@@ -181,6 +182,16 @@ Zotero.BrowserBridge = new class {
 			if (error.code === 'no_items') {
 				return {ok: false, tab: page, state: 'no_items', desktopSaved: false,
 					error: 'Connector translator returned no items, so nothing was saved; retry the same tab ID once the page has settled'};
+			}
+			// The translator failed and, for a PDF save, no webpage item was created
+			// in its place. A publisher refusal (403/429) usually affects the next
+			// papers too, so callers should stop rather than resubmit.
+			if (error.code === 'translator_failed') {
+				const status = Number.isInteger(error.httpStatus) ? error.httpStatus : undefined;
+				return {ok: false, tab: page, state: 'translator_failed', httpStatus: status, desktopSaved: false,
+					error: status === 403 || status === 429
+						? `Connector translator request was refused by the publisher (HTTP ${status}), so nothing was saved; check access or wait before retrying the same tab ID`
+						: 'Connector translator failed, so nothing was saved; inspect this same tab before retrying'};
 			}
 			throw error;
 		}

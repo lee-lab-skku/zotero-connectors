@@ -301,11 +301,15 @@ let PageSaving = {
 		try {
 			var { items, proxy } = await Zotero.RemoteTranslate.translate(options);
 		} catch (e) {
-			if (translators[0].itemType != 'multiple' && fallbackOnFailure) {
+			// A CLI save that requires a PDF cannot use a webpage item, and creating one
+			// would leave an unwanted item for the caller to find and delete.
+			const cliPDF = sessionDetails.saveOptions?.cliSave && sessionDetails.saveOptions.requirePdf;
+			if (translators[0].itemType != 'multiple' && fallbackOnFailure && !cliPDF) {
 				Zotero.Messaging.sendMessage("progressWindow.error", ['fallback', this.translators.at(-1).label, Zotero.getString('progressWindow_saveAsWebpage')]);
 				Zotero.debug(`Saving with ${translators[0].label} failed. Falling back to saving as webpage`);
 				return this.saveAsWebpage({ snapshot: true });
 			}
+			if (sessionDetails.saveOptions?.cliSave && !e.code) e.code = 'translator_failed';
 			throw e;
 		}
 		items = this._processNote(items, sessionDetails);
@@ -657,6 +661,10 @@ let PageSaving = {
 			try {
 				statusCode = errorMessage.match(/status code ([0-9]{3})/)[1];
 			} catch (e) {}
+			if (options.cliSave && e.code === 'translator_failed') {
+				const status = statusCode || errorMessage.match(/rejected with status ([0-9]{3})/)?.[1];
+				if (status) e.httpStatus = Number(status);
+			}
 			const isHTTPErrorForbidden = statusCode == '403';
 			const isHTTPErrorTooManyRequests = statusCode == '429';
 			if ((isAccessLimitingTranslator && isHTTPErrorForbidden) || isHTTPErrorTooManyRequests) {

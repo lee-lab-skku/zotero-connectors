@@ -113,7 +113,7 @@ When the browser is kept minimized, `focus` shows the tab to the user, and `zote
 `zotero-browser --json read --tab-id ID` reports what an open tab's top frame says about the paper, with the browser's session:
 
 - **Bibliographic fields**: `citation` holds the `citation_*` meta values by name, and `doi` and `pdf` are taken from them.
-- **Supplementary candidates**: `supplementary` lists links whose text or path looks like a supplementary file, with their text.
+- **Supplementary candidates**: `supplementary` lists links to other documents whose text or path looks like a supplementary file, with their text.
 - **Challenge widgets**: `challengeMarkers` names Cloudflare, reCAPTCHA or hCaptcha widgets present in the page.
 
 Returned URLs lose their query strings, and `hasQuery: true` marks one that did, so it cannot be fetched as returned.

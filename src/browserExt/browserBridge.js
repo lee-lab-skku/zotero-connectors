@@ -23,6 +23,9 @@ function browserBridgeCollectPage(limits) {
 	for (const anchor of document.querySelectorAll('a[href]')) {
 		const href = anchor.href;
 		if (!/^https?:/i.test(href) || seen.has(href)) continue;
+		// Links to a section of this page, such as a "Supporting Information"
+		// heading, are navigation rather than files.
+		if (href.split('#')[0] === String(document.URL || '').split('#')[0]) continue;
 		const text = clip(anchor.textContent || anchor.getAttribute('aria-label') || anchor.title);
 		let path = href;
 		try {

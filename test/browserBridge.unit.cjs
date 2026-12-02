@@ -206,9 +206,9 @@ test('hide reports a window that stayed visible', async () => {
 });
 
 // A minimal document for the in-page collector, which normally runs through scripting.executeScript.
-function fakeDocument({meta=[], links=[], widgets=[]}) {
+function fakeDocument({url='https://journal.example/doi/10.1002/adfm.202312345', meta=[], links=[], widgets=[]}) {
     const element=attributes=>({getAttribute:name=>attributes[name] ?? null});
-    return {querySelectorAll(selector) {
+    return {URL:url, querySelectorAll(selector) {
         if(selector.startsWith('meta'))return meta.map(([name,content])=>element({name,content}));
         if(selector==='a[href]')return links.map(([text,href])=>({...element({}),href,textContent:text}));
         return [];
@@ -223,6 +223,7 @@ test('read returns citation meta, DOI, PDF and supplementary links without query
             ['og:title','Not bibliographic'],...Array.from({length:60},(_,i)=>['citation_reference','Ref '+i])],
         links:[['adfm202312345-sup-0001-SuppMat.pdf','https://journal.example/action/downloadSupplement?doi=10.1002&file=sup-0001.pdf'],
             ['Supplementary information PDF','https://journal.example/suppdata/d0/py/d0py1.pdf'],
+            ['Supporting Information','https://journal.example/doi/10.1002/adfm.202312345#support-information-section'],
             ['Inbox (3)','https://mail.example/inbox?session=secret'],['Next article','https://journal.example/doi/10.1002/next'],
             ['Supporting info again','javascript:void(0)']],
         widgets:['cf-turnstile']});

@@ -108,7 +108,7 @@ Do not treat a fresh profile's failure as proof that your ordinary authenticated
 - **`citation`**: Values of `citation_*`, `dc.identifier*` and `prism.doi` meta tags, by lower-case name.
 - **`doi`**: The first DOI found in `citation_doi`, `prism.doi` or `dc.identifier*`, or `null`.
 - **`pdf`**: The `citation_pdf_url`, or `null`.
-- **`supplementary`**: Links whose text or path uses words publishers give supplementary files, such as "Supporting Information", `-sup-0001-`, `suppl_file`, `suppdata` or `mmc1`.
+- **`supplementary`**: Links to other documents whose text or path uses words publishers give supplementary files, such as "Supporting Information", `-sup-0001-`, `suppl_file`, `suppdata` or `mmc1`.
 - **`challengeMarkers`**: Names of challenge widgets present in the page: `cloudflare`, `recaptcha` or `hcaptcha`.
 
 Each returned URL keeps only its origin and path, as tab listings do, because query strings can carry publisher access tokens.
@@ -117,7 +117,7 @@ A name keeps at most 50 values, the report at most 400 meta values and 50 links,
 
 The collector returns nothing else from the page: no body text, form values, storage or cookies.
 So a wrong tab ID, even of a mail or banking tab, exposes at most such meta tags and matching links.
-Supplementary candidates are a pattern match, not a verdict: a collapsed panel that loads its links on demand yields none, and an unrelated link can match.
+Supplementary candidates are a pattern match, not a verdict: a collapsed panel that loads its links on demand yields none, and an unrelated link can match, such as an author manuscript stored under the publisher's supplement path.
 Compare them with the page itself before concluding that a paper has no supplementary files.
 `read` neither waits for the page nor clicks anything; its `tab.state` says whether the page was still loading.
 A browser PDF viewer or a page the browser protects from extensions fails with an error.

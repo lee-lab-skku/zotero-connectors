@@ -368,7 +368,11 @@ After the automatic pass, inspect retained tabs and resume the same tab once onl
 
 ## Protocol and tests
 
-Protocol version 1 uses bearer-authenticated JSON over `127.0.0.1`.
+Protocol version 2 uses signed JSON over `127.0.0.1`.
+Each request carries an HMAC-SHA256 under the pairing token of its method, path, time, a fresh nonce and its body's SHA-256, never the token itself.
+The broker refuses a bad signature, a time more than two minutes off, or a repeated nonce, and signs each authenticated response over the request's nonce and the response body.
+The extension and the command act only on responses with that proof, so a process that takes over the port while the broker is down learns no token and can neither issue jobs nor fake results.
+A file upload is accepted only when its content matches the signed digest.
 The CLI submits `/jobs`, the extension claims work through `/poll` and acknowledges `/jobs/ID`.
 One broker pairs to one extension profile and serializes jobs.
 The extension setting `browserBridge` is stored in local extension storage with `enabled`, `port`, `token` and a stable `client` ID.

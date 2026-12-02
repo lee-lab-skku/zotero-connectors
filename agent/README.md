@@ -27,6 +27,6 @@ PYTHONPATH=agent/src python3 -m unittest discover -s agent/tests
 ```
 
 When a command, option or result field changes, update the skill and [Browser CLI](../docs/browser-cli.md) in the same change.
-Keep the command and the extension's bridge in step, since both implement protocol version 1.
+Keep the command and the extension's bridge in step, since both implement protocol version 2.
 
 The package was developed with AI assistance; maintainers remain responsible for its behavior and review.

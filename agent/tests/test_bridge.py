@@ -11,7 +11,7 @@ from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-from zotero_browser.bridge import BridgeClient, BridgeError, make_server, read_token
+from zotero_browser.bridge import BridgeClient, BridgeError, make_server, read_token, sign_request
 from zotero_browser.cli import _move
 from zotero_browser.launch import launch, load_config, start, windows_script
 
@@ -137,12 +137,52 @@ class BrowserBridgeTests(unittest.TestCase):
         self.assertEqual(broker.submit({"action": "find", "tab_id": 2, "text": "Movie S1"})["request"]["text"], "Movie S1")
         self.assertIs(broker.submit({"action": "close", "tab_id": 2, "window": True})["request"]["window"], True)
 
-    def put_file(self, job_id, data, client="extension-one", name="paper-sup-0001.pdf", length=None):
+    def put_file(self, job_id, data, client="extension-one", name="paper-sup-0001.pdf", length=None, signed=None):
+        _, headers = sign_request("t" * 40, "PUT", f"/files/{job_id}", data if signed is None else signed)
         request = Request(f"{self.client.base}/files/{job_id}", data=data, method="PUT", headers={
-            "Authorization": "Bearer " + "t" * 40, "Content-Type": "application/pdf", "X-Bridge-Client": client,
+            **headers, "Content-Type": "application/pdf", "X-Bridge-Client": client,
             "X-File-Name": quote(name), "Content-Length": str(len(data) if length is None else length)})
         with urlopen(request) as response:
             return json.load(response)
+
+    def raw(self, path, headers, data=None, method=None):
+        try:
+            with urlopen(Request(self.client.base + path, data=data, headers=headers, method=method)) as response:
+                return response.status
+        except HTTPError as error:
+            return error.code
+
+    def test_signatures_are_checked_and_never_reused(self):
+        token = "t" * 40
+        nonce, good = sign_request(token, "GET", "/status", b"")
+        self.assertEqual(self.raw("/status", good), 200)
+        self.assertEqual(self.raw("/status", good), 401)  # replayed nonce
+        self.assertEqual(self.raw("/status", {"Authorization": "Bearer " + token}), 401)
+        _, wrong = sign_request("w" * 40, "GET", "/status", b"")
+        self.assertEqual(self.raw("/status", wrong), 401)
+        _, stale = sign_request(token, "GET", "/status", b"")
+        stale["X-Bridge-Time"] = str(int(stale["X-Bridge-Time"]) - 600)
+        self.assertEqual(self.raw("/status", stale), 401)
+        _, other_path = sign_request(token, "GET", "/jobs/x", b"")
+        self.assertEqual(self.raw("/status", other_path), 401)
+        body = json.dumps({"action": "tabs"}).encode()
+        _, tampered = sign_request(token, "POST", "/jobs", json.dumps({"action": "targets"}).encode())
+        self.assertEqual(self.raw("/jobs", {**tampered, "Content-Type": "application/json"}, body, "POST"), 400)
+        _, odd = sign_request(token, "GET", "/status", b"")
+        odd["Authorization"] = "Bridge \u00e9" + odd["Authorization"][8:]
+        self.assertEqual(self.raw("/status", {k: v.encode("utf-8").decode("latin-1") for k, v in odd.items()}), 401)
+
+    def test_client_rejects_a_broker_without_the_token(self):
+        impostor = make_server("i" * 40, 0, self.files.name)
+        thread = threading.Thread(target=impostor.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with self.assertRaises(BridgeError) as error:
+                BridgeClient("t" * 40, impostor.server_port).request("/status")
+            self.assertIn("not from the paired broker", str(error.exception))
+        finally:
+            impostor.shutdown()
+            impostor.server_close()
 
     def test_fetch_requests_name_one_listed_file(self):
         broker = self.server.broker
@@ -163,6 +203,9 @@ class BrowserBridgeTests(unittest.TestCase):
             self.put_file(job["id"], b"%PDF-1.4", client="someone-else")
         with self.assertRaises(HTTPError):
             self.put_file(job["id"], b"x", length=50 * 1024 * 1024 + 1)
+        with self.assertRaises(HTTPError):
+            self.put_file(job["id"], b"%PDF-1.4 swapped", signed=b"%PDF-1.4 signed")
+        self.assertEqual(list(Path(self.files.name).iterdir()), [])
         stored = self.put_file(job["id"], b"%PDF-1.4 fixture", name="../../evil name.pdf")
         path = Path(stored["path"])
         self.assertEqual(path.parent, Path(self.files.name))

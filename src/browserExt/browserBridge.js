@@ -178,12 +178,13 @@ Zotero.BrowserBridge = new class {
 		}
 		const fileName = this._fileName(url, text, this.FETCH_TYPES[contentType]);
 		const config = this._config;
-		const response = await fetch(`http://127.0.0.1:${config.port}/files/${context.jobId}`, {
-			method: 'PUT', body: data, signal: AbortSignal.timeout(60000),
-			headers: {'Authorization': `Bearer ${config.token}`, 'Content-Type': contentType,
-				'X-Bridge-Client': config.client, 'X-File-Name': encodeURIComponent(fileName)}
-		});
-		if (!response.ok) throw new Error(`Connector could not hand the file to the broker (HTTP ${response.status})`);
+		try {
+			await this._send(config, 'PUT', `/files/${context.jobId}`, new Uint8Array(data),
+				{'Content-Type': contentType, 'X-Bridge-Client': config.client, 'X-File-Name': encodeURIComponent(fileName)}, 60000);
+		}
+		catch (error) {
+			throw new Error(`Connector could not hand the file to the broker (${error.message})`);
+		}
 		return {ok: true, tab: this._tabStatus(tab), source: this._safeURL(href), contentType, size};
 	}
 
@@ -210,15 +211,44 @@ Zotero.BrowserBridge = new class {
 		return {citation, doi, pdf: pdf ? this._safeURL(pdf[1]) : null, supplementary, truncated: !!raw.truncated};
 	}
 
-	async request(config, path, data) {
+	// Requests carry an HMAC under the pairing token instead of the token, and
+	// a response counts only with the broker's HMAC proof over this nonce. A
+	// process that takes over the port gets neither the token nor any job.
+	async _hex(buffer) {
+		return [...new Uint8Array(buffer)].map(b => b.toString(16).padStart(2, '0')).join('');
+	}
+
+	async _hmac(token, text) {
+		const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(token),
+			{name: 'HMAC', hash: 'SHA-256'}, false, ['sign']);
+		return this._hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(text)));
+	}
+
+	async _send(config, method, path, body, headers, timeout = 10000) {
+		const nonce = await this._hex(crypto.getRandomValues(new Uint8Array(16)));
+		const stamp = String(Math.floor(Date.now() / 1000));
+		const digest = await this._hex(await crypto.subtle.digest('SHA-256', body));
+		const signature = await this._hmac(config.token,
+			['zotero-browser-request', method, path, stamp, nonce, digest].join('\n'));
 		const response = await fetch(`http://127.0.0.1:${config.port}${path}`, {
-			method: data === undefined ? 'GET' : 'POST',
-			headers: { 'Authorization': `Bearer ${config.token}`, 'Content-Type': 'application/json' },
-			body: JSON.stringify(data),
-			signal: AbortSignal.timeout(10000)
+			method, body: method === 'GET' ? undefined : body, signal: AbortSignal.timeout(timeout),
+			headers: {...headers, 'Authorization': `Bridge ${signature}`, 'X-Bridge-Time': stamp,
+				'X-Bridge-Nonce': nonce, 'X-Bridge-Body-SHA256': digest}
 		});
+		const text = await response.text();
+		const replyDigest = await this._hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+		const proof = await this._hmac(config.token,
+			['zotero-browser-response', nonce, response.status, replyDigest].join('\n'));
+		if (response.headers.get('X-Bridge-Proof') !== proof) {
+			throw new Error('Browser bridge response is not from the paired broker');
+		}
 		if (!response.ok) throw new Error(`Browser bridge HTTP ${response.status}`);
-		return response.json();
+		return JSON.parse(text);
+	}
+
+	async request(config, path, data) {
+		const body = new TextEncoder().encode(data === undefined ? '' : JSON.stringify(data));
+		return this._send(config, data === undefined ? 'GET' : 'POST', path, body, {'Content-Type': 'application/json'});
 	}
 
 	_tabStatus(tab) {
@@ -576,7 +606,7 @@ Zotero.BrowserBridge = new class {
 					}
 					this._config = config;
 					const response = await this.request(config, '/poll', { client: config.client });
-					if (response.protocol !== 1) throw new Error('Unsupported bridge protocol');
+					if (response.protocol !== 2) throw new Error('Unsupported bridge protocol');
 					if (response.job) {
 						pending = { id: response.job.id, brokerID: response.brokerID };
 						await browser.storage.local.set({ browserBridgePending: pending });

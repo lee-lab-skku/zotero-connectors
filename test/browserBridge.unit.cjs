@@ -5,8 +5,16 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.join(__dirname, '..');
+const nodeCrypto = require('node:crypto');
+const sha256 = data => nodeCrypto.createHash('sha256').update(data).digest('hex');
+const hmac = (token, text) => nodeCrypto.createHmac('sha256', token).update(text).digest('hex');
+// A broker reply with the proof that only a holder of the token can compute.
+function brokerReply(token, headers, status, body, options = {}) {
+    const value = 'proof' in options ? options.proof : hmac(token, ['zotero-browser-response', headers['X-Bridge-Nonce'], status, sha256(body)].join('\n'));
+    return {ok: status < 300, status, headers: {get: name => name === 'X-Bridge-Proof' ? value : null}, text: async () => body};
+}
 function context() {
-    const c = { URL, console, setTimeout: callback => callback(), AbortSignal, calls: [], selected: {
+    const c = { URL, console, setTimeout: callback => callback(), AbortSignal, crypto: globalThis.crypto, TextEncoder, calls: [], selected: {
         id: null, libraryID: 4, libraryName: 'Group', libraryEditable: true, filesEditable: true,
         targets: [{id: 'L4', name: 'Group'}]
     }};
@@ -332,7 +340,7 @@ function fetchContext({mimeType='application/pdf', bytes=1234, fail}={}) {
         c.fetched.push({url:attachment.url,bypass,tab:tab.id});
         if(fail)throw Error('Attachment download failed with HTTP status 403');
         attachment.mimeType=mimeType;return new ArrayBuffer(bytes);}};
-    c.fetch=async(url,options)=>{c.uploads.push({url,...options});return {ok:true,status:200};};
+    c.fetch=async(url,options)=>{c.uploads.push({url,...options});return brokerReply('t'.repeat(40),options.headers,200,'{"stored":true}');};
     c.Zotero.BrowserBridge._config={port:23120,token:'t'.repeat(40),client:'client-one'};
     return c;
 }
@@ -360,6 +368,24 @@ test('fetch refuses pages, videos, oversized files and missing candidates withou
         await assert.rejects(c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,...request},'job'),pattern);
         assert.equal(c.uploads.length,0);
     }
+});
+
+test('broker requests are signed without the token and need the broker proof', async () => {
+    const c=context();const token='p'.repeat(40);const config={port:23120,token,client:'client-one'};const sent=[];
+    c.fetch=async(url,options)=>{sent.push({url,options});return brokerReply(token,options.headers,200,'{"protocol":2}');};
+    const result=await c.Zotero.BrowserBridge.request(config,'/poll',{client:'client-one'});
+    assert.equal(result.protocol,2);
+    const h=sent[0].options.headers;const body='{"client":"client-one"}';
+    assert.ok(!JSON.stringify(sent).includes(token));assert.equal(h['X-Bridge-Body-SHA256'],sha256(body));
+    assert.equal(h.Authorization,'Bridge '+hmac(token,['zotero-browser-request','POST','/poll',h['X-Bridge-Time'],h['X-Bridge-Nonce'],sha256(body)].join('\n')));
+    for(const proof of [null,'0'.repeat(64),hmac('i'.repeat(40),'anything')]){
+        c.fetch=async(url,options)=>brokerReply(token,options.headers,200,'{"job":{"id":"x"}}',{proof});
+        await assert.rejects(c.Zotero.BrowserBridge.request(config,'/poll',{client:'client-one'}),/not from the paired broker/);
+    }
+    // A reply made for an earlier nonce does not count either.
+    let previous;c.fetch=async(url,options)=>{const reply=previous ?? brokerReply(token,options.headers,200,'{}');previous=reply;return reply;};
+    await c.Zotero.BrowserBridge.request(config,'/status');
+    await assert.rejects(c.Zotero.BrowserBridge.request(config,'/status'),/not from the paired broker/);
 });
 
 test('reload restarts the Connector only after its result is reported', async () => {

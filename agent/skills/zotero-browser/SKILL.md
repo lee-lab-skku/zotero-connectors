@@ -67,11 +67,12 @@ The flags and results behave as follows:
   Make sure duplicate checks and verification query the intended library.
 - **Tab cleanup**: `--close-on-success` closes only the background tab that this request created, after a confirmed save.
   Failures, uncertain outcomes, tabs the user touched, and tabs saved with `--tab-id` stay open; `tab.closed` and `tab.closeReason` say which.
-- **Retained tabs**: After a failure, inspect the retained tab, `focus` it only when the user must act, and resume with `--tab-id`.
+- **Retained tabs**: After a failure that saved nothing, inspect the retained tab, `focus` it only when the user must act, and resume with `--tab-id`.
   Do not open another copy of the URL.
 - **PDF requirement**: A save fails unless a stored PDF is confirmed for each returned item; `--allow-no-pdf` permits an intended metadata-only save.
   A failed save can still have created metadata, and its receipt stays under `data`.
-  Resuming the tab then saves a second item, so first find that item with the library tool and delete it.
+  Saving the same tab again only reopens that session (`sessionReused: true`) and saves nothing new.
+  To retry, delete that item with the library tool, `close` the tab, and save the URL again with `--url`, which starts a new session.
 - **Reused sessions**: `sessionReused: true` means the Connector reopened this page's earlier save session, as a second toolbar click does.
   Nothing new was saved, and the receipt is that earlier session's.
 - **Translators**: `translator` names the translator that produced the items.
@@ -80,7 +81,8 @@ The flags and results behave as follows:
   Recover its outcome with `zotero-browser result JOB_ID` and never submit a second save for it.
   A translator request refused with HTTP 429 is retried with backoff for up to several minutes, which commonly outlasts `--timeout`.
   The broker keeps results only while it runs.
-- **Serialized jobs**: The broker runs one job at a time, so `inspect` and `focus` wait behind a running save.
+- **Serialized jobs**: The broker runs one job at a time, so other commands wait behind a running save.
+  Once that save has run about 15 seconds, `status` reports `connected: false` and new commands are refused until it ends.
   Ask the user to visit that tab directly meanwhile.
 
 The `--background` and `--close-on-success` options need a Connector build that supports them; older builds ignore them.

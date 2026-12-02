@@ -140,6 +140,7 @@ Confirm that verification has finished from the page or the user, then inspect a
 Complete any login or human-verification prompt in the paired browser, then retry `zotero-browser save --tab-id ID` on that same tab.
 The tool does not solve CAPTCHAs and does not import another browser profile's login session.
 A publisher can also challenge a PDF request after metadata is created; those results may contain a partial save receipt and require inspecting the Connector's visible prompt.
+Saving that tab again reopens its session without saving anything new, so delete the partial item, close the tab and save the URL again.
 Do not treat a fresh profile's failure as proof that your ordinary authenticated browser cannot download the paper.
 
 ## Reading publication pages
@@ -181,7 +182,8 @@ Use it on publication tabs; in a profile that also holds personal tabs, a wrong 
 
 `zotero-browser fetch --tab-id ID --candidate N` downloads the file behind entry `N`, counted from 0, of the tab's `read` supplementary list.
 `--pdf` downloads the page's `citation_pdf_url` instead.
-The browser downloads it with its own cookies, as the Connector downloads PDFs, and streams it to the broker.
+The browser downloads it with its own cookies, as the Connector downloads PDFs, and then sends the whole file to the broker.
+Another site receives only the page's origin as referrer, as in Connector saves.
 
 - **What is accepted**: PDF, Word, Excel, PowerPoint, CSV, plain text and ZIP files, non-empty and at most 50 MB.
   An HTML page, a video or another type is refused, and nothing is stored.
@@ -190,7 +192,8 @@ The browser downloads it with its own cookies, as the Connector downloads PDFs, 
   `--out DIR` moves it into an existing folder, adding a number instead of replacing a file of the same name.
 - **What is reported**: `file` with the path, name, size, SHA-256 and content type, all recorded by the broker, plus the link's `source` without its query string.
 
-The caller names a list entry, never a URL, so a process holding the token can fetch only what an open page links to.
+The caller names a list entry rather than a URL, so `fetch` downloads only what an open page links to.
+This narrows a mistake, not a token holder, who can open a page of its own that links anywhere; the token's signatures are what protect the bridge.
 Bot-protection fallbacks that open a window are not used; a refused download fails with its HTTP status.
 
 The file name comes from the link text when that is a file name, as on Wiley's download links, else from the URL.
@@ -217,6 +220,7 @@ Metadata can already have been created when PDF acquisition fails; failures reta
 
 Receipts include the save `sessionID`, selected target/library, translated item titles and attachment completion states.
 `translator` names the translator that produced the items, and `translatorFallback: true` means an earlier translator failed before it.
+With `--allow-no-pdf`, a failed translator can fall back to a webpage item, and `translator` then still names the failed translator, so check the item type.
 A later translator, such as Embedded Metadata after a site translator, can save different metadata, so verify the item.
 `connectorItemID` and `connectorAttachmentID` are session-local IDs, **not Zotero item keys**.
 A stored PDF receipt confirms the Connector's storage operation, not that the file is the complete publisher version.
@@ -263,7 +267,8 @@ These IDs are not database item keys, and a receipt does not certify the publish
 A failure can occur after metadata was saved; inspect that result before retrying.
 
 Claimed jobs are not replayed after a lost response or worker restart.
-The extension retains a pending receipt until acknowledged; the broker retains results only for its process lifetime.
+The extension retains a pending receipt until the same broker acknowledges it; the broker retains results only for its process lifetime.
+After a broker restart the extension sets such a receipt aside as `browserBridgeLostReceipt` in its storage, which the command cannot read, so inspect Zotero for a save that was running then.
 
 ## Background tabs and responsibility boundaries
 
@@ -327,7 +332,8 @@ A timeout or unknown save outcome stops new submissions and retains the original
 A shared setup or destination failure also stops the pass rather than repeating it for every paper.
 So does `translator_failed`, which has no desktop save and often means the publisher is refusing requests.
 An unexpected prompt inside an already-running translator/download may therefore stop a batch: this is not cancellation or a guarantee of fully unattended execution.
-The broker serializes commands, so a still-running save also queues `focus`/`inspect`; ask the user to visit that tab directly while recovering the original result.
+The broker serializes commands, so a still-running save holds back `focus`/`inspect`, and after about 15 seconds `status` reports `connected: false` and new commands are refused until it ends.
+Ask the user to visit that tab directly while recovering the original result.
 
 Do not combine a second independent batch with an unresolved first batch on the same broker.
 Update the Connector and zotero-browser together for batch preflight deferral.

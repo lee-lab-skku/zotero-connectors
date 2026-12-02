@@ -69,6 +69,7 @@ The flags and results behave as follows:
   Do not open another copy of the URL.
 - **PDF requirement**: A save fails unless a stored PDF is confirmed for each returned item; `--allow-no-pdf` permits an intended metadata-only save.
   A failed save can still have created metadata, and its receipt stays under `data`.
+  Resuming the tab then saves a second item, so first find that item with the library tool and delete it.
 - **Reused sessions**: `sessionReused: true` means the Connector reopened this page's earlier save session, as a second toolbar click does.
   Nothing new was saved, and the receipt is that earlier session's.
 - **Translators**: `translator` names the translator that produced the items.

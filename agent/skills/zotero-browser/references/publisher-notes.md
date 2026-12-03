@@ -11,11 +11,17 @@ Read the note for a publisher's host as a hint before working on its pages, from
 A note never replaces `read`, `find` or the page itself, because pages change and a note may be wrong.
 When the page contradicts the note, trust the page and correct the note.
 
+A failure that a note records is an observation of its date, not a limit of the tool or the site.
+Try that step once anyway, because either may have changed, and correct the note when the result differs.
+
 ## What to record
 
 Add or update a note when work on a publisher's page taught something the next agent would otherwise rediscover.
 Examples include where its supplementary files sit, a candidate that `read` missed or listed wrongly, and a step that `fetch` needed.
 Record only what you observed on real pages, and mark anything you inferred.
+Record a failure as what happened, with the command, the error message and the date.
+Do not conclude from it that a file cannot be fetched or that a step never works.
+The next reader would skip what may work by then.
 
 Leave these out of every note:
 
@@ -35,7 +41,8 @@ Supplementary files and PDFs on Example Press article pages.
 - **Publisher and translator**: Example Press; translator "Example Journals".
 - **Supplementary files**: Where they sit, such as a path pattern, a collapsed panel, a separate page or an outside repository.
 - **What `read` gives**: Whether the files appear as candidates, and any wrong candidates, such as author manuscripts.
-- **Steps that worked**: The commands and choices that got the files, including `fetch` results and refusals with their HTTP status.
+- **Steps that worked**: The commands and choices that got the files, including `fetch` results.
+- **Steps that failed**: The commands that failed, each with its error message or HTTP status and the date, stated as observations.
 - **Evidence**: The DOIs checked, the dates, and whether the network was inside the institution.
 - **Status**: `kept`, `promoted` with where it went, or `contributed` with the translator change.
 ```

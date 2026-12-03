@@ -142,6 +142,8 @@ Use `read` where direct requests to the publisher are refused, and keep its limi
 - **Candidates only**: A link can match by its words alone, and a collapsed panel that loads on demand yields none.
   Do not conclude that a paper has no supplementary files from an empty list; check the page or ask the user.
 - **No waiting**: `read` reads the page as it is; if `tab.state` is `loading`, read it again later.
+- **Correction notices**: A page can link a correction or republication notice of the article.
+  The files on that notice's own page are not supplementary files of the article.
 - **Nothing else**: It returns no body text and does not click, download or attach anything.
 
 `zotero-browser --json find --tab-id ID TEXT` counts a phrase in the tab's text, including collapsed panels, and returns up to ten short excerpts.
@@ -162,6 +164,8 @@ The steps come with these conditions:
 - **Choosing**: `--candidate N` is the index in `read`'s `supplementary` list, from 0; `--pdf` takes the page's PDF.
   For a file that only `find` shows, `--find TEXT --candidate N` takes entry `N` of the `links` that `find TEXT` returned.
   Pass `--out DIR` to put the file into a folder of your own.
+- **Index document**: The main supplementary document often lists the other materials, such as the videos with their captions.
+  Fetch it and compare its list with the candidates before judging the list complete, also when that document will not be attached.
   Check first that the item lacks this file, and that the candidate is supplementary material rather than, say, an author manuscript.
 - **Types**: Only documents and data files up to 50 MB are fetched; pages, videos and other types are refused.
   Handle videos and other media by the library's own procedure.

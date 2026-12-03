@@ -128,13 +128,14 @@ Zotero.BrowserBridge = new class {
 	FETCH_MAX_BYTES = 50 * 1024 * 1024;
 
 	// A name for the file: the link text when it is a file name, as on Wiley's
-	// download links, else the last path segment, else the query's file name.
-	_fileName(url, text, extension) {
+	// download links, else the last path segment, else the query's file name,
+	// else a name that says which kind of file it is.
+	_fileName(url, text, extension, fallback) {
 		const plain = /^[\w.()+-]+\.[A-Za-z0-9]{2,5}$/;
 		const candidates = [text, decodeURIComponent(url.pathname.split('/').pop() || '')];
 		for (const value of url.searchParams.values()) candidates.push(value.split('/').pop());
 		const found = candidates.find(name => plain.test(name || '') && name.toLowerCase().endsWith('.' + extension));
-		return found || `supplementary.${extension}`;
+		return found || `${fallback}.${extension}`;
 	}
 
 	// Downloads one link that read reported, with the browser's cookies, and
@@ -187,7 +188,7 @@ Zotero.BrowserBridge = new class {
 		if (!size || size > this.FETCH_MAX_BYTES) {
 			throw new Error(`Connector refused a file of ${size} bytes; files must be non-empty and at most ${this.FETCH_MAX_BYTES} bytes`);
 		}
-		const fileName = this._fileName(url, text, this.FETCH_TYPES[contentType]);
+		const fileName = this._fileName(url, text, this.FETCH_TYPES[contentType], request.pdf ? 'article' : 'supplementary');
 		const config = this._config;
 		try {
 			await this._send(config, 'PUT', `/files/${context.jobId}`, new Uint8Array(data),

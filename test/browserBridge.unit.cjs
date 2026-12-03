@@ -357,7 +357,7 @@ test('fetch downloads a listed candidate with the browser session and hands it t
     const pdf=fetchContext();
     const fromMeta=await pdf.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,pdf:true},'job-2');
     assert.equal(fromMeta.ok,true);assert.equal(pdf.fetched[0].url,'https://journal.example/doi/pdf/10.1002/x?token=pdf-secret');
-    assert.equal(pdf.uploads[0].headers['X-File-Name'],'supplementary.pdf');
+    assert.equal(pdf.uploads[0].headers['X-File-Name'],'article.pdf');
     assert.ok(!JSON.stringify(fromMeta).includes('secret'));
 });
 
@@ -377,7 +377,7 @@ test('fetch takes a nameless download for a PDF by its first bytes only', async 
         const c=fetchContext({mimeType,head:'%PDF-1.7'});
         const result=await c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,pdf:true},'job-pdf');
         assert.equal(result.ok,true);assert.equal(result.contentType,'application/pdf');
-        assert.equal(c.uploads[0].headers['Content-Type'],'application/pdf');assert.equal(c.uploads[0].headers['X-File-Name'],'supplementary.pdf');
+        assert.equal(c.uploads[0].headers['Content-Type'],'application/pdf');assert.equal(c.uploads[0].headers['X-File-Name'],'article.pdf');
     }
     for(const [options,pattern] of [[{mimeType:'application/octet-stream',head:'<html>'},/application\/octet-stream, not a document/],
             [{mimeType:'text/html',head:'<!DOCTYPE html>'},/text\/html, not a document/],[{mimeType:'application/octet-stream',bytes:4,head:'%PDF'},/application\/octet-stream/]]){

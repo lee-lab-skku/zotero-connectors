@@ -161,7 +161,7 @@ The steps come with these conditions:
 - **Types**: Only documents and data files up to 50 MB are fetched; pages, videos and other types are refused.
   Handle videos and other media by the library's own procedure.
 - **Afterwards**: `file.path` is the downloaded file; delete it once it is attached.
-  The file name follows the link, and `file.sha256` identifies the content.
+  The file name follows the link, or is `article.pdf` for a nameless `--pdf` file, and `file.sha256` identifies the content.
 
 ## Saving a batch
 

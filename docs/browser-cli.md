@@ -199,6 +199,7 @@ This narrows a mistake, not a token holder, who can open a page of its own that 
 Bot-protection fallbacks that open a window are not used; a refused download fails with its HTTP status.
 
 The file name comes from the link text when that is a file name, as on Wiley's download links, else from the URL.
+When neither gives one, the file is named `article.pdf` for `--pdf` and `supplementary` with the type's extension otherwise.
 The command neither attaches the file nor removes it; attach it with a library tool and delete it afterwards.
 
 ## Transport scope

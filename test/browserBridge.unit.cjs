@@ -509,6 +509,23 @@ test('opening a detected page does not wait for a publication translator', async
 });
 
 
+test('a page whose first navigation has not committed is reported as loading, not as an unknown outcome', async () => {
+    // Chromium gives a new tab an empty URL until its first navigation commits.
+    for(const action of ['open','save']){
+        const c=context();
+        c.browser.tabs.create=async()=>({id:9,url:''});
+        c.browser.tabs.get=async id=>({id,url:'',pendingUrl:'https://doi.org/10.3390/x',status:'loading',title:'doi.org'});
+        const result=await c.Zotero.BrowserBridge.execute({action,url:'https://doi.org/10.3390/x',ready_timeout:0.5});
+        assert.equal(result.tab.state,'loading');assert.equal(result.tab.url,null);
+        assert.equal(result.tab.id,9);assert.equal(result.tab.createdByRequest,true);
+        assert.equal(result.ok,action==='open');assert.equal(result.cause,undefined);
+        assert.equal(c.calls.length,0);assert.equal(c.logged.length,0);
+    }
+    const c=context();
+    c.browser.tabs.get=async id=>({id,url:'',status:'loading'});
+    await assert.rejects(c.Zotero.BrowserBridge.execute({action:'save',tab_id:9,ready_timeout:0.5}),/Select an HTTP\(S\) publication tab/);
+});
+
 test('challenge appearing during the final target check prevents saving', async () => {
     const c = context(); let checks = 0; let title = 'Paper';
     c.browser.tabs.get = async id => ({id, url:'https://journal.example/article', status:'complete', title});

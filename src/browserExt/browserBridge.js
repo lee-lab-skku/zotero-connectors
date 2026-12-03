@@ -301,6 +301,11 @@ Zotero.BrowserBridge = new class {
 	}
 
 	_tabStatus(tab) {
+		// A new tab has no URL until its first navigation commits, which a slow
+		// redirect can put off past the readiness budget. It is still loading.
+		if (!/^https?:/.test(tab.url || '')) {
+			return {id: tab.id, title: tab.title, url: null, state: 'loading', translators: [], isPDF: false};
+		}
 		const url = new URL(tab.url);
 		const info = Zotero.Connector_Browser.getTabInfo(tab.id);
 		const challenge = /just a moment|attention required|access denied|verify (you|that)|captcha|security check|robot check/i.test(tab.title || '');
@@ -314,7 +319,7 @@ Zotero.BrowserBridge = new class {
 	// reported but does not hold the save; an interstitial page always does.
 	async _pageState(tab) {
 		const page = this._tabStatus(tab);
-		if (page.state === 'needs_user_action' || page.isPDF) return page;
+		if (page.state === 'needs_user_action' || page.isPDF || !page.url) return page;
 		let found;
 		try {
 			found = (await browser.scripting.executeScript({target: {tabId: tab.id}, func: browserBridgeFindChallenge}))?.[0]?.result;
@@ -532,7 +537,11 @@ Zotero.BrowserBridge = new class {
 			throw new Error('Complete the Connector first-use prompt with its toolbar button first');
 		}
 		let tab = await this._openOrGet(request, context);
-		if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
+		if (!/^https?:/.test(tab.url || '')) {
+			if (!request.url) throw new Error('Select an HTTP(S) publication tab');
+			return {ok: false, tab: this._tabStatus(tab), state: 'loading',
+				error: 'Publication page did not load within the readiness budget; inspect this same tab before retrying'};
+		}
 		// These asynchronous checks can outlive the readiness observation. Read
 		// the tab again afterwards so a new challenge/loading state cannot be
 		// passed to the toolbar with an earlier ready snapshot.

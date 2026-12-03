@@ -131,6 +131,7 @@ These pre-save states create no item:
 - **`state: needs_user_action`**: A common challenge-page title, a Cloudflare interstitial in the page, or a visible Turnstile, reCAPTCHA or hCaptcha widget where no translator was detected.
   `tab.challengeMarkers` names the visible widgets, also when one sits beside a translator, as in a login form on an article page.
 - **`state: loading`**: Page detection did not finish within the wait.
+  A tab whose first page had not loaded at all reports `url: null`.
 
 They are observations based on page state, not a diagnosis of subscription rights or the challenge provider.
 

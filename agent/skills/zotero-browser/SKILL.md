@@ -96,8 +96,9 @@ For example, `--ready-timeout 60 --timeout 180` suits slow publishers; both appl
 
 These states create no item:
 
-- **`state: loading` with `waitingFor: translator`**: Detection expired, which may mean a slow or unsupported page.
-  It is not evidence of a CAPTCHA or of a need for user action.
+- **`state: loading`**: The page was not ready in time, which may mean a slow or unsupported page.
+  `waitingFor: translator` marks a loaded page without a detected translator, and `tab.url: null` a page that had not loaded at all.
+  It is not evidence of a CAPTCHA or of a need for user action; inspect the same tab later.
 - **`state: needs_user_action`**: The page title looks like a challenge page, or the page shows a Cloudflare interstitial or a visible CAPTCHA widget with no translator detected.
   `tab.challengeMarkers` names the widgets; this is a heuristic, not a diagnosis of access rights.
 - **`state: no_items`**: The save started, but the translator returned no items, so nothing reached Zotero.

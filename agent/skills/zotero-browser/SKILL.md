@@ -163,6 +163,9 @@ The steps come with these conditions:
 - **Afterwards**: `file.path` is the downloaded file; delete it once it is attached.
   The file name follows the link, or is `article.pdf` for a nameless `--pdf` file, and `file.sha256` identifies the content.
 
+What you learn about one publisher's pages goes into publisher notes, kept in a store outside the repository that the tools never read.
+Read a host's note as a hint before working on its pages, and record what the next agent would otherwise rediscover, as [Publisher notes](references/publisher-notes.md) describes.
+
 ## Saving a batch
 
 For several new publications, check each against the intended library first, then save the remaining URLs in one batch:

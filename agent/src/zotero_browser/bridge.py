@@ -137,9 +137,10 @@ class Broker:
         for option in ("background", "close_on_success", "defer_user_action"):
             if option in data and type(data[option]) is not bool:
                 raise BridgeError(f"{option} must be boolean")
-        if data.get("background") and (action not in ("open", "save") or not data.get("url")):
+        if "background" in data and (action not in ("open", "save") or not data.get("url")):
             raise BridgeError("background requires an open/save URL")
-        if data.get("close_on_success") and (action != "save" or not data.get("url") or not data.get("background")):
+        # A URL opens in the background unless the request says otherwise.
+        if data.get("close_on_success") and (action != "save" or not data.get("url") or data.get("background") is False):
             raise BridgeError("close_on_success requires a background save URL")
         if action == "save":
             for field in ("target", "destination"):

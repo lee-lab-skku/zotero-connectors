@@ -120,7 +120,8 @@ class BrowserBridgeTests(unittest.TestCase):
         for request in [
             {"action": "save", "url": "https://example.org", "background": "yes"},
             {"action": "save", "tab_id": 1, "close_on_success": True},
-            {"action": "save", "url": "https://example.org", "close_on_success": True},
+            {"action": "save", "url": "https://example.org", "background": False, "close_on_success": True},
+            {"action": "save", "tab_id": 1, "background": False},
             {"action": "focus", "url": "https://example.org"},
             {"action": "open", "url": "https://example.org", "close_on_success": True},
         ]:
@@ -132,6 +133,10 @@ class BrowserBridgeTests(unittest.TestCase):
         broker.finish(job["id"], "test", {"ok": True, "tab": {"closed": True}})
         self.assertTrue(broker.get(job["id"])["result"]["tab"]["closed"])
         self.assertEqual(broker.submit({"action": "focus", "tab_id": 1})["request"]["tab_id"], 1)
+        # A URL opens in the background by default, so cleanup needs no flag.
+        for request in [{"action": "save", "url": "https://example.org", "close_on_success": True},
+                        {"action": "open", "url": "https://example.org", "background": False}]:
+            self.assertEqual(broker.submit(request)["request"], request)
 
     def test_read_and_hide_require_an_existing_tab(self):
         broker = self.server.broker

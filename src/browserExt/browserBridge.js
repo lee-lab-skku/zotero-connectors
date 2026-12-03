@@ -95,10 +95,14 @@ function browserBridgeFindText(query, limits) {
 Zotero.BrowserBridge = new class {
 	// Link text or path words that publishers use for supplementary files, such as
 	// Wiley's "-sup-0001-" names, ACS and PNAS "suppl_file", RSC "suppdata" and
-	// Elsevier "mmc1". Matches are candidates for the caller to verify.
+	// Elsevier "mmc1". Springer Nature names every such file "_MOESM<n>_", also
+	// where the link text is only "Peer Review File" or "Figure S1". PLOS links
+	// a file by its DOI, which ends in ".s001", and MDPI by the article path
+	// plus "/s1". Matches are candidates for the caller to verify.
 	PAGE_LIMITS = {meta: 400, perName: 50, links: 50, text: 300, url: 4000,
 		supplementary: 'supplement|supporting[\\s_-]*info|\\bESI\\b|suppl_file|suppdata|downloadSupplement'
-			+ '|\\bmmc\\d+|sup-\\d{3,4}|_si_\\d+|extended[\\s_-]*data|source[\\s_-]*data|appendix'};
+			+ '|\\bmmc\\d+|sup-\\d{3,4}|_si_\\d+|extended[\\s_-]*data|source[\\s_-]*data|appendix'
+			+ '|_MOESM\\d+_|\\.s\\d{3}$|\\d/s\\d+$'};
 
 	// Query strings and fragments can carry publisher access tokens, as in tab
 	// listings, so returned URLs keep only the origin and path.
@@ -178,9 +182,20 @@ Zotero.BrowserBridge = new class {
 		}
 		// Some publishers send a PDF as a nameless download from a URL without an
 		// extension, as MDPI's "/pdf" does. Its first bytes still say what it is.
-		if (!this.FETCH_TYPES[contentType] && size >= 5
-				&& String.fromCharCode(...new Uint8Array(data, 0, 5)) === '%PDF-') {
-			contentType = 'application/pdf';
+		// Others name a type of their own, as Elsevier's "application/word" for a
+		// .docx. Then the link's extension counts when the first bytes are those
+		// of its format, which a page or a video under that name would not have.
+		if (!this.FETCH_TYPES[contentType] && size >= 8) {
+			const head = [...new Uint8Array(data, 0, 8)].map(b => b.toString(16).padStart(2, '0')).join('');
+			const format = head.startsWith('255044462d') ? 'pdf'
+				: head.startsWith('504b0304') ? 'zip' : head === 'd0cf11e0a1b11ae1' ? 'ole' : null;
+			const byFormat = {zip: ['docx', 'xlsx', 'pptx', 'zip'], ole: ['doc', 'xls', 'ppt']};
+			if (format === 'pdf') {
+				contentType = 'application/pdf';
+			}
+			else if (byFormat[format]?.includes(extension)) {
+				contentType = Object.keys(this.FETCH_TYPES).find(type => this.FETCH_TYPES[type] === extension);
+			}
 		}
 		if (!this.FETCH_TYPES[contentType]) {
 			throw new Error(`Connector downloaded ${contentType || 'an unknown type'}, not a document or data file; inspect the link in the browser`);
@@ -352,7 +367,9 @@ Zotero.BrowserBridge = new class {
 			if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
 				throw new Error('Select an HTTP(S) publication URL without credentials');
 			}
-			tab = await browser.tabs.create({url: request.url, active: !request.background});
+			// A URL opens in an inactive tab unless the caller asks for the foreground,
+			// so reading a page does not put it in front of the user.
+			tab = await browser.tabs.create({url: request.url, active: request.background === false});
 			context.createdTabId = tab.id;
 		}
 		else {

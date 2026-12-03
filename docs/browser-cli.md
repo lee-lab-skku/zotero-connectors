@@ -152,6 +152,7 @@ Do not treat a fresh profile's failure as proof that your ordinary authenticated
 - **`doi`**: The first DOI found in `citation_doi`, `prism.doi` or `dc.identifier*`, or `null`.
 - **`pdf`**: The `citation_pdf_url`, or `null`.
 - **`supplementary`**: Links to other documents whose text or path uses words publishers give supplementary files, such as "Supporting Information", `-sup-0001-`, `suppl_file`, `suppdata` or `mmc1`.
+  Springer Nature's `_MOESM1_` file names, PLOS file DOIs ending in `.s001`, and MDPI's article path plus `/s1` also match, whatever the link text.
 - **`challengeMarkers`**: Names of visible challenge widgets in the page, or of a Cloudflare interstitial: `cloudflare`, `recaptcha` or `hcaptcha`.
 
 Each returned URL keeps only its origin and path, as tab listings do, because query strings can carry publisher access tokens.
@@ -190,6 +191,7 @@ Another site receives only the page's origin as referrer, as in Connector saves.
   An HTML page, a video or another type is refused, and nothing is stored.
   A server's `application/octet-stream` is taken as the type that the link's file extension names.
   A download of another or no stated type is taken as a PDF when it starts with the PDF signature.
+  A type that a server names its own way, such as `application/word` for a `.docx`, is taken as the type of the link's extension when the file starts with that format's signature.
 - **Where it goes**: The broker writes it, readable by the owner only, under `~/.cache/zotero-browser/files`, or `serve --file-dir`.
   `--out DIR` moves it into an existing folder, adding a number instead of replacing a file of the same name.
 - **What is reported**: `file` with the path, name, size, SHA-256 and content type, all recorded by the broker, plus the link's `source` without its query string.
@@ -281,11 +283,12 @@ After a broker restart the extension sets such a receipt aside as `browserBridge
 
 ## Background tabs and responsibility boundaries
 
-`zotero-browser open URL --background` and `zotero-browser save --url URL --background` create an inactive tab without focusing its window.
-Without the flag, URL commands retain foreground behavior.
+`zotero-browser open URL` and `zotero-browser save --url URL` create an inactive tab without focusing its window.
+`--foreground` opens the URL in the active tab instead, and `focus` brings a tab and its window to the front later.
+`--background` is still accepted and changes nothing, since it names the default.
 This uses a running browser with its existing session; it is not headless execution and does not launch a browser process.
 
-For an unattended save, add `--close-on-success` to a background URL save.
+For an unattended save, add `--close-on-success` to a URL save that is not in the foreground.
 Only a tab created by that very request can be closed, after a confirmed successful receipt.
 Existing tabs (including a tab retained from an earlier open or failed save) are never automatically closed.
 Failures, uncertain outcomes and tabs activated, pinned or navigated elsewhere during saving are retained.
@@ -312,7 +315,7 @@ The caller owns duplicate checks, paper verification, retry limits and deciding 
 `zotero-browser reload` makes the Connector reload itself after reporting, which loads a rebuilt extension; restarting the browser can keep the old background code.
 
 ```sh
-zotero-browser --json save --url https://doi.org/10.1002/pola.11083 --target L4 --background --close-on-success
+zotero-browser --json save --url https://doi.org/10.1002/pola.11083 --target L4 --close-on-success
 zotero-browser --json focus --tab-id 42
 zotero-browser --json save --tab-id 42 --target L4
 zotero-browser --json hide --tab-id 42

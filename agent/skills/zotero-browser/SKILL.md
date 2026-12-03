@@ -51,7 +51,7 @@ A typical single save checks the bridge, then saves in a background tab:
 ```bash
 zotero-browser --json status
 zotero-browser --json targets
-zotero-browser --json save --url https://doi.org/10.1038/s41586-021-03819-2 --target L4 --background --close-on-success
+zotero-browser --json save --url https://doi.org/10.1038/s41586-021-03819-2 --target L4 --close-on-success
 zotero-browser --json inspect --tab-id 42
 zotero-browser --json focus --tab-id 42
 zotero-browser --json save --tab-id 42 --target L4
@@ -85,7 +85,9 @@ The flags and results behave as follows:
   Once that save has run about 15 seconds, `status` reports `connected: false` and new commands are refused until it ends.
   Ask the user to visit that tab directly meanwhile.
 
-The `--background` and `--close-on-success` options need a Connector build that supports them; older builds ignore them.
+`open URL` and `save --url` open their tab in the background, without focusing the window.
+`--foreground` opens it in the active tab instead; to show a tab to the user later, use `focus`.
+`--close-on-success` needs a Connector build that supports it; older builds ignore it.
 
 ## Waiting for pages and human verification
 

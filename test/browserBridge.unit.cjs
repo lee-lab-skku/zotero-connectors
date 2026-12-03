@@ -249,7 +249,10 @@ test('read returns citation meta, DOI, PDF and supplementary links without query
             ['Supplementary information PDF','https://journal.example/suppdata/d0/py/d0py1.pdf'],
             ['Supporting Information','https://journal.example/doi/10.1002/adfm.202312345#support-information-section'],
             ['Inbox (3)','https://mail.example/inbox?session=secret'],['Next article','https://journal.example/doi/10.1002/next'],
-            ['Supporting info again','javascript:void(0)']],
+            ['Supporting info again','javascript:void(0)'],
+            ['Peer Review File','https://static-content.example/esm/art%3A10.1038%2Fs1/MediaObjects/41467_2023_1_MOESM2_ESM.pdf'],
+            ['https://doi.org/10.1371/journal.pone.0115069.s001','https://doi.org/10.1371/journal.pone.0115069.s001'],
+            ['ZIP-Document','https://journal.example/2073-4360/12/4/875/s1'],['Section 1','https://journal.example/2073-4360/12/4/875/htm']],
         widgets:[{token:'cf-turnstile'}]});
     // Compare plain copies, since objects made inside the vm context have its own prototypes.
     const result=JSON.parse(JSON.stringify(await c.Zotero.BrowserBridge.execute({action:'read',tab_id:9})));
@@ -264,7 +267,10 @@ test('read returns citation meta, DOI, PDF and supplementary links without query
     assert.equal(page.citation.citation_reference.length,50);assert.equal(page.truncated,true);
     assert.deepEqual(page.supplementary.map(s=>[s.text,s.url,s.hasQuery]),[
         ['adfm202312345-sup-0001-SuppMat.pdf','https://journal.example/action/downloadSupplement',true],
-        ['Supplementary information PDF','https://journal.example/suppdata/d0/py/d0py1.pdf',false]]);
+        ['Supplementary information PDF','https://journal.example/suppdata/d0/py/d0py1.pdf',false],
+        ['Peer Review File','https://static-content.example/esm/art%3A10.1038%2Fs1/MediaObjects/41467_2023_1_MOESM2_ESM.pdf',false],
+        ['https://doi.org/10.1371/journal.pone.0115069.s001','https://doi.org/10.1371/journal.pone.0115069.s001',false],
+        ['ZIP-Document','https://journal.example/2073-4360/12/4/875/s1',false]]);
     assert.deepEqual(page.challengeMarkers,['cloudflare']);
     assert.ok(!JSON.stringify(result).includes('secret'));
 });
@@ -384,6 +390,32 @@ test('fetch takes a nameless download for a PDF by its first bytes only', async 
         const c=fetchContext(options);
         await assert.rejects(c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,pdf:true},'job-pdf'),pattern);
         assert.equal(c.uploads.length,0);
+    }
+});
+
+test('fetch takes a type the server names its own way by the extension and the first bytes', async () => {
+    // Candidate 0 is a .docx by its link text, served here as Elsevier serves one.
+    const zip='PK\x03\x04\x14\x00\x06\x00';
+    const c=fetchContext({mimeType:'application/word',head:zip});
+    const result=await c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,candidate:0},'job-word');
+    assert.equal(result.ok,true);assert.equal(result.contentType,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    assert.equal(c.uploads[0].headers['X-File-Name'],'adfm202312345-sup-0001-SuppMat.docx');
+    // Without the format's first bytes, or with an extension of another format, the type stays refused.
+    for(const [options,request] of [[{mimeType:'application/word',head:'<html><body>'},{candidate:0}],
+            [{mimeType:'application/word',head:zip},{candidate:1}],[{mimeType:'video/mp4',head:'\x00\x00\x00\x18ftyp'},{candidate:0}]]){
+        const refused=fetchContext(options);
+        await assert.rejects(refused.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,...request},'job-word'),/not a document or data file/);
+        assert.equal(refused.uploads.length,0);
+    }
+});
+
+test('a URL opens in an inactive tab unless the request asks for the foreground', async () => {
+    for(const [request,active] of [[{action:'open',url:'https://journal.example/article'},false],
+            [{action:'open',url:'https://journal.example/article',background:true},false],
+            [{action:'open',url:'https://journal.example/article',background:false},true]]){
+        const c=backgroundContext();
+        await c.Zotero.BrowserBridge.execute(request);
+        assert.equal(c.openOptions.active,active);
     }
 });
 

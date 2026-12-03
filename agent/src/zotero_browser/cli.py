@@ -137,8 +137,10 @@ def run(args):
             request["text"] = args.text
         if args.action == "close":
             request["window"] = args.window
-        if args.action in ("open", "save"):
-            request["background"] = args.background
+        if args.action in ("open", "save") and request.get("url"):
+            request["background"] = not args.foreground
+        elif args.action == "save" and args.foreground:
+            raise BridgeError("--foreground applies to a URL; use focus for an open tab")
         if args.action == "save":
             request["close_on_success"] = args.close_on_success
             request["ready_timeout"] = args.ready_timeout
@@ -177,7 +179,8 @@ def build_parser() -> argparse.ArgumentParser:
             bp.add_argument("--ready-timeout", type=float, default=30, help="Page/translator readiness budget in seconds (0.5–120; default 30), separate from batch interval and job timeout")
             bp.add_argument("--destination", help="Move the new save session to this Connector L/C target, like the popup")
         if action in ("open", "save"):
-            bp.add_argument("--background", action="store_true", help="Open the URL in an inactive tab without focusing its window")
+            bp.add_argument("--foreground", action="store_true", help="Open the URL in the active tab; by default it opens in an inactive tab")
+            bp.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
         if action == "save":
             bp.add_argument("--close-on-success", action="store_true", help="Close this request's background URL tab after confirmed save; preserve failures and user-touched tabs")
             selection = bp.add_mutually_exclusive_group(required=True)

@@ -89,7 +89,31 @@ function browserBridgeFindText(query, limits) {
 			excerpts.push((start > 0 ? '…' : '') + text.slice(start, end).trim() + (end < text.length ? '…' : ''));
 		}
 	}
-	return {count, excerpts, truncated: count > excerpts.length};
+	// Links whose text or path holds the phrase, so that fetch can take a file
+	// that the supplementary pattern of read does not know. Like read's links,
+	// they leave out links to a section of this page.
+	const links = [], seen = new Set();
+	let linksTruncated = false;
+	const here = String(document.URL || '').split('#')[0];
+	for (const anchor of document.querySelectorAll('a[href]')) {
+		const href = anchor.href;
+		if (!/^https?:/i.test(href) || seen.has(href) || href.split('#')[0] === here) continue;
+		const label = String(anchor.textContent || anchor.getAttribute('aria-label') || anchor.title || '')
+			.replace(/\s+/g, ' ').trim().slice(0, limits.text);
+		let path = href;
+		try {
+			path = decodeURIComponent(new URL(href).pathname);
+		}
+		catch (_) {}
+		if (!label.toLowerCase().includes(needle) && !path.toLowerCase().includes(needle)) continue;
+		if (links.length >= limits.links) {
+			linksTruncated = true;
+			break;
+		}
+		seen.add(href);
+		links.push({text: label, href});
+	}
+	return {count, excerpts, truncated: count > excerpts.length, links, linksTruncated};
 }
 
 Zotero.BrowserBridge = new class {
@@ -102,7 +126,7 @@ Zotero.BrowserBridge = new class {
 	PAGE_LIMITS = {meta: 400, perName: 50, links: 50, text: 300, url: 4000,
 		supplementary: 'supplement|supporting[\\s_-]*info|\\bESI\\b|suppl_file|suppdata|downloadSupplement'
 			+ '|\\bmmc\\d+|sup-\\d{3,4}|_si_\\d+|extended[\\s_-]*data|source[\\s_-]*data|appendix'
-			+ '|_MOESM\\d+_|\\.s\\d{3}$|\\d/s\\d+$'};
+			+ '|_MOESM\\d+_|\\.s\\d{3}$|/\\d+/\\d+/\\d+/s\\d+$'};
 
 	// Query strings and fragments can carry publisher access tokens, as in tab
 	// listings, so returned URLs keep only the origin and path.
@@ -117,7 +141,7 @@ Zotero.BrowserBridge = new class {
 		}
 	}
 
-	FIND_LIMITS = {excerpts: 10, context: 80, count: 1000};
+	FIND_LIMITS = {excerpts: 10, context: 80, count: 1000, links: 10, text: 300};
 
 	// Documents and data that supplementary lists offer. Videos are left out:
 	// whether to keep one is a separate decision, and they are often large.
@@ -142,22 +166,31 @@ Zotero.BrowserBridge = new class {
 		return found || `${fallback}.${extension}`;
 	}
 
-	// Downloads one link that read reported, with the browser's cookies, and
-	// streams it to the broker. The caller names a candidate, never a URL, so a
-	// token holder can only fetch what the page itself links to.
+	// Downloads one link that read or find reported, with the browser's cookies,
+	// and streams it to the broker. The caller names a candidate, never a URL, so
+	// a token holder can only fetch what the page itself links to. A candidate
+	// of find is counted in the links that the same phrase gives on this page.
 	async _fetchFile(tab, request, context) {
-		const raw = await this._inject(tab, browserBridgeCollectPage, [this.PAGE_LIMITS]);
 		let href, text = '';
-		if (request.pdf) {
-			href = raw.meta.find(([name]) => name === 'citation_pdf_url')?.[1];
-		}
-		else {
-			const link = raw.links.filter(l => this._safeURL(l.href))[request.candidate];
+		if (typeof request.text === 'string') {
+			const found = await this._inject(tab, browserBridgeFindText, [request.text, this.FIND_LIMITS]);
+			const link = found.links.filter(l => this._safeURL(l.href))[request.candidate];
 			href = link?.href;
 			text = link?.text || '';
 		}
+		else {
+			const raw = await this._inject(tab, browserBridgeCollectPage, [this.PAGE_LIMITS]);
+			if (request.pdf) {
+				href = raw.meta.find(([name]) => name === 'citation_pdf_url')?.[1];
+			}
+			else {
+				const link = raw.links.filter(l => this._safeURL(l.href))[request.candidate];
+				href = link?.href;
+				text = link?.text || '';
+			}
+		}
 		if (!href || !this._safeURL(href)) {
-			throw new Error('Connector found no such file on this page; read the tab again and pick a listed candidate');
+			throw new Error('Connector found no such file on this page; read or find again and pick a listed candidate');
 		}
 		const url = new URL(href);
 		// As upstream does, another site gets only the page's origin as referrer,
@@ -195,6 +228,11 @@ Zotero.BrowserBridge = new class {
 			}
 			else if (byFormat[format]?.includes(extension)) {
 				contentType = Object.keys(this.FETCH_TYPES).find(type => this.FETCH_TYPES[type] === extension);
+			}
+			// A ZIP container from a link without an extension, as MDPI's "/s1", is
+			// kept as the archive it is, whatever format it may hold.
+			else if (format === 'zip' && !extension) {
+				contentType = 'application/zip';
 			}
 		}
 		if (!this.FETCH_TYPES[contentType]) {
@@ -518,8 +556,13 @@ Zotero.BrowserBridge = new class {
 			const tab = await this._getTab(request.tab_id);
 			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
 			const found = await this._inject(tab, browserBridgeFindText, [request.text, this.FIND_LIMITS]);
+			const links = [];
+			for (const link of found.links) {
+				const url = this._safeURL(link.href);
+				if (url) links.push({text: this._scrub(link.text), ...url});
+			}
 			return {ok: true, tab: this._tabStatus(tab), query: request.text, ...found,
-				excerpts: found.excerpts.map(excerpt => this._scrub(excerpt))};
+				excerpts: found.excerpts.map(excerpt => this._scrub(excerpt)), links};
 		}
 		if (request.action === 'fetch') {
 			const tab = await this._getTab(request.tab_id);

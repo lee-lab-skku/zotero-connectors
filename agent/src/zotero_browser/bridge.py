@@ -115,18 +115,20 @@ class Broker:
                 raise BridgeError(f"{action} requires an existing tab_id")
             if action == "open" and tab is not None:
                 raise BridgeError("open requires a URL")
-        if action == "find":
+        if action == "find" or (action == "fetch" and "text" in data):
             text = data.get("text")
             if not isinstance(text, str) or not 2 <= len(text.strip()) <= 100:
                 raise BridgeError("find text must be 2 to 100 characters")
+            if action == "fetch" and data.get("candidate") is None:
+                raise BridgeError("fetch with find text needs a candidate from find's links")
         elif "text" in data:
-            raise BridgeError("text is only for find")
+            raise BridgeError("text is only for find and fetch")
         if action == "fetch":
             candidate, pdf = data.get("candidate"), data.get("pdf", False)
             if type(pdf) is not bool or (candidate is None) != pdf:
                 raise BridgeError("fetch needs exactly one of candidate or pdf")
             if candidate is not None and (type(candidate) is not int or not 0 <= candidate < 50):
-                raise BridgeError("candidate must be an index into read's supplementary list")
+                raise BridgeError("candidate must be an index into read's supplementary list or find's links")
         elif "candidate" in data or "pdf" in data:
             raise BridgeError("candidate and pdf are only for fetch")
         if "window" in data and (action != "close" or type(data["window"]) is not bool):

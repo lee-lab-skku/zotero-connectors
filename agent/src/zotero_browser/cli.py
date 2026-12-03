@@ -133,6 +133,10 @@ def run(args):
             request["tab_id"] = args.tab_id
         if args.action == "fetch":
             request.update({"pdf": True} if args.pdf else {"candidate": args.candidate})
+            if args.find is not None:
+                if args.pdf:
+                    raise BridgeError("--find selects a candidate; it does not apply to --pdf")
+                request["text"] = args.find
         if args.action == "find":
             request["text"] = args.text
         if args.action == "close":
@@ -194,11 +198,12 @@ def build_parser() -> argparse.ArgumentParser:
             bp.add_argument("--tab-id", type=int, required=True)
         if action == "fetch":
             which = bp.add_mutually_exclusive_group(required=True)
-            which.add_argument("--candidate", type=int, help="Index into read's supplementary list, from 0")
+            which.add_argument("--candidate", type=int, help="Index into read's supplementary list, or with --find into find's links, from 0")
             which.add_argument("--pdf", action="store_true", help="The page's citation_pdf_url")
+            bp.add_argument("--find", metavar="TEXT", help="Count --candidate in the links that find TEXT gives on this tab")
             bp.add_argument("--out", help="Existing folder to move the file into; otherwise it stays in the broker's folder")
         if action == "find":
-            bp.add_argument("text", help="Phrase to count in the page text (2-100 characters); returns short excerpts")
+            bp.add_argument("text", help="Phrase to count in the page text (2-100 characters); returns short excerpts and the links that hold it")
         if action == "close":
             bp.add_argument("--window", action="store_true", help="Close the whole window holding the tab")
         if action == "result":

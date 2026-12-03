@@ -252,7 +252,8 @@ test('read returns citation meta, DOI, PDF and supplementary links without query
             ['Supporting info again','javascript:void(0)'],
             ['Peer Review File','https://static-content.example/esm/art%3A10.1038%2Fs1/MediaObjects/41467_2023_1_MOESM2_ESM.pdf'],
             ['https://doi.org/10.1371/journal.pone.0115069.s001','https://doi.org/10.1371/journal.pone.0115069.s001'],
-            ['ZIP-Document','https://journal.example/2073-4360/12/4/875/s1'],['Section 1','https://journal.example/2073-4360/12/4/875/htm']],
+            ['ZIP-Document','https://journal.example/2073-4360/12/4/875/s1'],['Section 1','https://journal.example/2073-4360/12/4/875/htm'],
+            ['Article','https://doi.org/10.3390%2Fs24010186']],
         widgets:[{token:'cf-turnstile'}]});
     // Compare plain copies, since objects made inside the vm context have its own prototypes.
     const result=JSON.parse(JSON.stringify(await c.Zotero.BrowserBridge.execute({action:'read',tab_id:9})));
@@ -393,6 +394,31 @@ test('fetch takes a nameless download for a PDF by its first bytes only', async 
     }
 });
 
+test('find lists the links that hold the phrase, and fetch takes one of them', async () => {
+    const links=[['Figure S1 (download PDF)','https://files.example/esm/MediaObjects/10544_2013_9808_Fig1.pdf?token=secret'],
+        ['Figure S2 (download PDF)','https://files.example/esm/MediaObjects/10544_2013_9808_Fig2.pdf'],
+        ['Figure S2 (download PDF)','https://files.example/esm/MediaObjects/10544_2013_9808_Fig2.pdf'],
+        ['Jump to Figure S1','https://journal.example/doi/10.1002/adfm.202312345#fig-s1'],['Next article','https://journal.example/doi/10.1002/next'],
+        ['Data set','https://files.example/esm/figure s9/data.zip'],['Figure S3','javascript:void(0)']];
+    const c=fetchContext({head:'%PDF-1.7'});c.document=fakeDocument({links,text:[{value:'See Figure S1 and Figure S2.'}]});
+    const found=JSON.parse(JSON.stringify(await c.Zotero.BrowserBridge.execute({action:'find',tab_id:9,text:'figure  s'})));
+    assert.equal(found.count,2);
+    assert.deepEqual(found.links,[{text:'Figure S1 (download PDF)',url:'https://files.example/esm/MediaObjects/10544_2013_9808_Fig1.pdf',hasQuery:true},
+        {text:'Figure S2 (download PDF)',url:'https://files.example/esm/MediaObjects/10544_2013_9808_Fig2.pdf',hasQuery:false},
+        {text:'Data set',url:'https://files.example/esm/figure%20s9/data.zip',hasQuery:false}]);
+    assert.equal(found.linksTruncated,false);assert.ok(!JSON.stringify(found).includes('secret'));
+    // read's pattern knows none of these links, and the same phrase and index reach the file.
+    assert.deepEqual((await c.Zotero.BrowserBridge.execute({action:'read',tab_id:9})).page.supplementary.length,0);
+    const result=await c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,text:'Figure S',candidate:0},'job-find');
+    assert.equal(result.ok,true);assert.equal(c.fetched[0].url,links[0][1]);
+    assert.equal(c.uploads[0].headers['X-File-Name'],'10544_2013_9808_Fig1.pdf');
+    await assert.rejects(c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,text:'Figure S',candidate:3},'job-find'),/no such file/);
+    await assert.rejects(c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,candidate:0},'job-find'),/no such file/);
+    const many=tabPageContext({links:Array.from({length:12},(_,i)=>['Video S'+i,'https://files.example/v/'+i])});
+    const capped=await many.Zotero.BrowserBridge.execute({action:'find',tab_id:9,text:'Video S'});
+    assert.equal(capped.links.length,10);assert.equal(capped.linksTruncated,true);
+});
+
 test('fetch takes a type the server names its own way by the extension and the first bytes', async () => {
     // Candidate 0 is a .docx by its link text, served here as Elsevier serves one.
     const zip='PK\x03\x04\x14\x00\x06\x00';
@@ -400,6 +426,11 @@ test('fetch takes a type the server names its own way by the extension and the f
     const result=await c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,candidate:0},'job-word');
     assert.equal(result.ok,true);assert.equal(result.contentType,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
     assert.equal(c.uploads[0].headers['X-File-Name'],'adfm202312345-sup-0001-SuppMat.docx');
+    // A ZIP container behind a link without an extension is kept as an archive.
+    const bare=fetchContext({mimeType:'application/octet-stream',head:zip});
+    bare.document=fakeDocument({links:[['Supplementary ZIP-Document','https://journal.example/2073-4360/12/4/875/s1']]});
+    const archive=await bare.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,candidate:0},'job-zip');
+    assert.equal(archive.contentType,'application/zip');assert.equal(bare.uploads[0].headers['X-File-Name'],'supplementary.zip');
     // Without the format's first bytes, or with an extension of another format, the type stays refused.
     for(const [options,request] of [[{mimeType:'application/word',head:'<html><body>'},{candidate:0}],
             [{mimeType:'application/word',head:zip},{candidate:1}],[{mimeType:'video/mp4',head:'\x00\x00\x00\x18ftyp'},{candidate:0}]]){

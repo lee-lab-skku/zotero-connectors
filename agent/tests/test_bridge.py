@@ -183,6 +183,14 @@ class BrowserBridgeTests(unittest.TestCase):
             with self.assertRaises(BridgeError, msg=request):
                 broker.submit(request)
         self.assertEqual(broker.submit({"action": "find", "tab_id": 2, "text": "Movie S1"})["request"]["text"], "Movie S1")
+        # fetch can count its candidate in find's links for a phrase, never with --pdf.
+        request = {"action": "fetch", "tab_id": 2, "candidate": 1, "text": "Figure S"}
+        self.assertEqual(broker.submit(request)["request"], request)
+        for request in [{"action": "fetch", "tab_id": 2, "pdf": True, "text": "Figure S"},
+                        {"action": "fetch", "tab_id": 2, "candidate": 0, "text": "x"},
+                        {"action": "read", "tab_id": 2, "text": "Figure S"}]:
+            with self.assertRaises(BridgeError):
+                broker.submit(request)
         self.assertIs(broker.submit({"action": "close", "tab_id": 2, "window": True})["request"]["window"], True)
 
     def put_file(self, job_id, data, client="extension-one", name="paper-sup-0001.pdf", length=None, signed=None):

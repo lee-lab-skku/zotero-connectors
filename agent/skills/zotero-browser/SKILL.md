@@ -146,6 +146,7 @@ Use `read` where direct requests to the publisher are refused, and keep its limi
 
 `zotero-browser --json find --tab-id ID TEXT` counts a phrase in the tab's text, including collapsed panels, and returns up to ten short excerpts.
 Use it to look for mentions such as "Movie S1" before judging that a supplementary item is missing.
+Its `links` are the page's links whose text or path holds the phrase, which reaches files that `read` did not list.
 It matches substrings in the top frame only, and unlike `read` it returns page text, so use it on publication tabs only.
 
 To attach a supplementary document to an existing item, fetch it through the browser and attach it with the library tool:
@@ -159,6 +160,8 @@ zotero-cli attach ITEM_KEY --file PATH
 The steps come with these conditions:
 
 - **Choosing**: `--candidate N` is the index in `read`'s `supplementary` list, from 0; `--pdf` takes the page's PDF.
+  For a file that only `find` shows, `--find TEXT --candidate N` takes entry `N` of the `links` that `find TEXT` returned.
+  Pass `--out DIR` to put the file into a folder of your own.
   Check first that the item lacks this file, and that the candidate is supplementary material rather than, say, an author manuscript.
 - **Types**: Only documents and data files up to 50 MB are fetched; pages, videos and other types are refused.
   Handle videos and other media by the library's own procedure.

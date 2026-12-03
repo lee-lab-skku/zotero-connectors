@@ -32,6 +32,7 @@ CLOCK_SKEW = 120
 DEFAULT_PORT = 23120
 MAX_BODY = 1024 * 1024
 MAX_FILE = 50 * 1024 * 1024
+JOB_LIMIT = 1000
 DEFAULT_FILE_DIR = "~/.cache/zotero-browser/files"
 
 
@@ -148,9 +149,16 @@ class Broker:
                 if target is not None and (not isinstance(target, str) or re.fullmatch(r"[LC][1-9][0-9]*", target) is None):
                     raise BridgeError(f"{field} must be a Connector target ID from browser targets")
         with self.lock:
-            # Bound memory without silently evicting an unresolved save result.
-            if len(self.jobs) >= 1000:
-                raise BridgeError("Broker job limit reached; inspect results before restarting it")
+            # Bound memory without evicting an unresolved job. Make room by dropping
+            # the oldest finished job, first among those whose result a caller has
+            # read, so a long batch does not stop and a result nobody has read yet
+            # goes last. Only unfinished jobs filling the table refuse a new one.
+            if len(self.jobs) >= JOB_LIMIT:
+                done = [j for j in self.jobs.values() if j["state"] == "done"]
+                oldest = next((j for j in done if j.get("read")), done[0] if done else None)
+                if oldest is None:
+                    raise BridgeError("Broker job limit reached; inspect results before restarting it")
+                del self.jobs[oldest["id"]]
             job_id = str(uuid.uuid4())
             self.jobs[job_id] = {"id": job_id, "state": "queued", "request": data}
             return dict(self.jobs[job_id])
@@ -221,8 +229,13 @@ class Broker:
     def get(self, job_id):
         with self.lock:
             if job_id not in self.jobs:
-                raise BridgeError("Unknown job; results only persist for the broker's lifetime")
-            return dict(self.jobs[job_id])
+                raise BridgeError("Unknown job; the broker keeps the latest results only, and only while it runs")
+            job = self.jobs[job_id]
+            view = {key: value for key, value in job.items() if key != "read"}
+            # Once a caller has read a finished result, it may make room first.
+            if job["state"] == "done":
+                job["read"] = True
+            return view
 
     def status(self):
         with self.lock:

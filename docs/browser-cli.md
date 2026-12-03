@@ -262,7 +262,8 @@ zotero-browser --json result JOB_ID --timeout 180
 
 Do not submit another save to recover a lost response.
 The broker claims jobs once; a disconnected or restarted extension does not replay an uncertain click.
-Results are retained in memory until the broker exits (up to 1000 jobs).
+Results are retained in memory until the broker exits, for the latest 1000 jobs.
+Beyond that the broker drops the oldest finished job, first among those whose result a caller has read, and never an unfinished one.
 Inspect Zotero before restarting or retrying an unresolved save.
 Disable Browser CLI in Connector preferences and stop the broker when finished.
 

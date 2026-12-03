@@ -138,6 +138,33 @@ class BrowserBridgeTests(unittest.TestCase):
                         {"action": "open", "url": "https://example.org", "background": False}]:
             self.assertEqual(broker.submit(request)["request"], request)
 
+    def test_job_limit_drops_finished_jobs_and_keeps_unfinished_ones(self):
+        from unittest.mock import patch
+        broker = self.server.broker
+        with patch("zotero_browser.bridge.JOB_LIMIT", 3):
+            ids = []
+            for _ in range(3):
+                job = broker.submit({"action": "tabs"})
+                self.assertEqual(broker.poll("test")["id"], job["id"])
+                broker.finish(job["id"], "test", {"ok": True})
+                ids.append(job["id"])
+            # A result that a caller has read goes before an older unread one.
+            self.assertNotIn("read", broker.get(ids[1]))
+            fourth = broker.submit({"action": "tabs"})
+            with self.assertRaises(BridgeError):
+                broker.get(ids[1])
+            fifth = broker.submit({"action": "tabs"})
+            with self.assertRaises(BridgeError):
+                broker.get(ids[0])
+            self.assertEqual(broker.get(ids[2])["state"], "done")
+            # Unfinished jobs are never dropped: with the table full of them, a new job is refused.
+            broker.submit({"action": "tabs"})
+            self.assertEqual(broker.status()["jobs"], 3)
+            for job in (fourth, fifth):
+                self.assertIn(broker.get(job["id"])["state"], ("queued", "running"))
+            with self.assertRaises(BridgeError):
+                broker.submit({"action": "tabs"})
+
     def test_read_and_hide_require_an_existing_tab(self):
         broker = self.server.broker
         for action in ("read", "hide"):

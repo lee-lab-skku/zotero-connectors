@@ -1174,12 +1174,13 @@ Zotero.Connector_Browser = new function() {
 				Zotero.Connector_Browser._updateExtensionUI(tab);
 			});
 		}
-		else if(tabInfo.translators && tabInfo.translators.length) {
-			return Zotero.Connector_Browser.saveWithTranslator(tab, 0, {fallbackOnFailure: true, ...options});
-		}
 		else {
-			if (tabInfo.isPDF) {
-				return Zotero.Connector_Browser.saveAsWebpage(
+			let saving;
+			if(tabInfo.translators && tabInfo.translators.length) {
+				saving = Zotero.Connector_Browser.saveWithTranslator(tab, 0, {fallbackOnFailure: true, ...options});
+			}
+			else if (tabInfo.isPDF) {
+				saving = Zotero.Connector_Browser.saveAsWebpage(
 					tab,
 					tabInfo.frameId,
 					{
@@ -1189,8 +1190,12 @@ Zotero.Connector_Browser = new function() {
 			} else {
 				let withSnapshot = Zotero.Connector.isOnline ? Zotero.Connector.prefs.automaticSnapshots :
 					Zotero.Prefs.get('automaticSnapshots');
-				return Zotero.Connector_Browser.saveAsWebpage(tab, 0, { snapshot: withSnapshot, ...options });
+				saving = Zotero.Connector_Browser.saveAsWebpage(tab, 0, { snapshot: withSnapshot, ...options });
 			}
+			// Only a CLI save waits for its receipt. Like upstream, a toolbar click
+			// or the context menu's save of several tabs only starts each save,
+			// so the tabs save side by side and one failure does not stop the rest.
+			if (options.cliSave) return saving;
 		}
 	}
 

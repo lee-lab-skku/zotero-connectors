@@ -226,6 +226,7 @@ Use a different port and token for each browser profile.
 Safari is not supported by this transport.
 
 While unpaired, the Connector does not poll; it waits for the pairing setting in extension storage to change.
+Only a CLI save waits for its receipt, while toolbar clicks and the context menu's save of several tabs start each save as upstream does.
 
 ## Results and retries
 

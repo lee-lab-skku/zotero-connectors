@@ -155,7 +155,10 @@ try{
  denyPDF=false;
  await page.reload();
  await worker.evaluate(async id=>{for(let n=0;n<100;n++){if(Zotero.Connector_Browser.getTabInfo(id).translators?.length)return;await new Promise(r=>setTimeout(r,100));}throw Error('redetection timeout');},tabID);
- await worker.evaluate(async id=>Zotero.Connector_Browser.onZoteroButtonElementClick(await browser.tabs.get(id)),tabID);
+ // The click only starts the save, as upstream's does, so the context menu's save of
+ // several tabs starts each tab without waiting for the one before.
+ const started=await worker.evaluate(async id=>(await Zotero.Connector_Browser.onZoteroButtonElementClick(await browser.tabs.get(id)))===undefined,tabID);
+ assert.equal(started,true);
  for(let n=0;n<100 && (uploads.length<2 || saves.length<3);n++) await new Promise(r=>setTimeout(r,100));
  assert.equal(uploads.length,2);assert.equal(saves.length,3);
  const opened=await cli(['open',base+'/paper?open=1']);

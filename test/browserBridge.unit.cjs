@@ -14,7 +14,9 @@ function brokerReply(token, headers, status, body, options = {}) {
     return {ok: status < 300, status, headers: {get: name => name === 'X-Bridge-Proof' ? value : null}, text: async () => body};
 }
 function context() {
-    const c = { URL, console, setTimeout: callback => callback(), AbortSignal, crypto: globalThis.crypto, TextEncoder, calls: [], selected: {
+    // Short waits run at once. The job deadline, the only long timer, is kept in
+    // c.timers for a test to fire.
+    const c = { URL, console, AbortSignal, timers: [], crypto: globalThis.crypto, TextEncoder, calls: [], selected: {
         id: null, libraryID: 4, libraryName: 'Group', libraryEditable: true, filesEditable: true,
         targets: [{id: 'L4', name: 'Group'}]
     }};
@@ -28,6 +30,8 @@ function context() {
     };
     c.browser = { tabs: { get: async id => ({id, url: 'https://journal.example/article', status: 'complete'}),
         query: async () => [{id: 1, url: 'https://journal.example/article?token=secret', title: 'Paper'}] } };
+    c.setTimeout = (callback, ms) => ms >= 60000 ? c.timers.push(callback) : callback();
+    c.clearTimeout = id => { if (id) c.timers[id - 1] = null; };
     c.activated = new Set(); c.logged = [];
     c.browser.tabs.onActivated = {addListener: f => c.activated.add(f), removeListener: f => c.activated.delete(f)};
     c.receipt = {sessionID: 'session', desktopSaved: true, target: 'L4', items: [{attachments: [{mimeType: 'application/pdf', stored: true}]}]};
@@ -569,7 +573,7 @@ test('destination does not move a reused save session', async () => {
 
 test('save waits past an empty detection result for a late translator', async () => {
     const c = context(); let ticks = 0;
-    c.setTimeout = callback => {ticks++;callback();};
+    c.setTimeout = (callback, ms) => {if (ms >= 60000) return; ticks++;callback();};
     c.Zotero.Connector_Browser.getTabInfo = () => ({detectionDone:true,
         translators:ticks >= 4 ? [{label:'Late translator'}] : []});
     const result = await c.Zotero.BrowserBridge.execute({action:'save',tab_id:1,ready_timeout:2});
@@ -577,7 +581,7 @@ test('save waits past an empty detection result for a late translator', async ()
 });
 test('exhausted translator wait reports loading without saving or demanding user action', async () => {
     const c = context(); let ticks = 0;
-    c.setTimeout = callback => {ticks++;callback();};
+    c.setTimeout = (callback, ms) => {if (ms >= 60000) return; ticks++;callback();};
     c.Zotero.Connector_Browser.getTabInfo = () => ({detectionDone:true,translators:[]});
     const result = await c.Zotero.BrowserBridge.execute({action:'save',tab_id:1,ready_timeout:0.5});
     assert.equal(result.ok,false);assert.equal(result.state,'loading');
@@ -585,7 +589,7 @@ test('exhausted translator wait reports loading without saving or demanding user
 });
 test('opening a detected page does not wait for a publication translator', async () => {
     const c=context();let ticks=0;
-    c.setTimeout=callback=>{ticks++;callback();};
+    c.setTimeout=(callback,ms)=>{if(ms>=60000)return;ticks++;callback();};
     c.browser.tabs.create=async()=>({id:9});
     c.Zotero.Connector_Browser.getTabInfo=()=>({detectionDone:true,translators:[]});
     const result=await c.Zotero.BrowserBridge.execute({action:'open',url:'https://journal.example/article'});
@@ -753,7 +757,7 @@ function loopContext({passes = 3, stored = {}} = {}) {
     bridge.execute = (request, id) => { c.events.push(['execute', id]); return (c.execute || execute)(request, id); };
     let turns = 0;
     c.parked = new Promise(resolve => {
-        c.setTimeout = (callback, ms) => { if (ms !== 1000 || ++turns < passes) callback(); else resolve(); };
+        c.setTimeout = (callback, ms) => { if (ms >= 60000) return; if (ms !== 1000 || ++turns < passes) callback(); else resolve(); };
     });
     c.run = async () => { bridge.start(); await c.parked; return c.trace(); };
     c.trace = () => c.events.map(([kind, name, value]) => kind === 'set' ? `set ${name}${value.result ? '+result' : ''}`
@@ -857,6 +861,40 @@ test('a running job holds the loop, so nothing is polled until its result is sto
     await c.parked;
     assert.deepEqual(c.trace().slice(claimed.length), ['set browserBridgePending+result',
         'GET /status', 'POST /jobs/job-slow', 'remove browserBridgePending', 'POST /poll']);
+});
+
+test('a job that never settles ends at the deadline as unknown and keeps its tab', async () => {
+    for (const [request, tab] of [[backgroundSave, {id: 9, createdByRequest: true, closed: false}],
+            [{action: 'save', tab_id: 9}, {id: 9, createdByRequest: false, closed: false}], [{action: 'tabs'}, undefined]]) {
+        const c = backgroundContext();
+        c.Zotero.Connector_Browser.onZoteroButtonElementClick = () => new Promise(() => {});
+        c.browser.tabs.query = () => new Promise(() => {});
+        const running = c.Zotero.BrowserBridge.execute(request);
+        for (let n = 0; n < 20; n++) await new Promise(resolve => setImmediate(resolve));
+        assert.equal(c.timers.filter(Boolean).length, 1);
+        c.timers.find(Boolean)();
+        const result = JSON.parse(JSON.stringify(await running));
+        assert.equal(result.ok, false); assert.equal(result.state, 'outcome_unknown');
+        assert.match(result.error, /^Connector stopped waiting for this job after 10 minutes/);
+        assert.deepEqual(result.tab, tab);
+        assert.equal(c.removed, undefined);
+    }
+    // A settled job clears its deadline.
+    const c = context();
+    await c.Zotero.BrowserBridge.execute({action: 'tabs'});
+    assert.deepEqual(c.timers, [null]);
+});
+
+test('a receipt the broker refuses is set aside so the loop polls on', async () => {
+    const pending = {id: 'job-9', brokerID: 'broker-one', result: {ok: true, sessionID: 'session'}};
+    const c = loopContext({passes: 2, stored: {browserBridgePending: pending}});
+    c.browser.runtime = {reload: () => c.events.push(['reload'])};
+    c.Zotero.BrowserBridge._afterReport = {jobId: 'job-9', run: () => c.events.push(['reload'])};
+    const reply = c.reply;
+    c.reply = (method, path, body) => path === '/jobs/job-9' ? [400, {error: 'Conflicting result for completed job'}] : reply(method, path, body);
+    assert.deepEqual(await c.run(), ['GET /status', 'POST /jobs/job-9', 'set browserBridgeLostReceipt+result',
+        'remove browserBridgePending', 'POST /poll', ...idlePass]);
+    assert.deepEqual(c.store.browserBridgeLostReceipt, pending);
 });
 
 test('a failed job reports its own instruction, or a fixed message in place of anything else', async () => {

@@ -34,6 +34,10 @@ MAX_BODY = 1024 * 1024
 MAX_FILE = 50 * 1024 * 1024
 JOB_LIMIT = 1000
 DEFAULT_FILE_DIR = "~/.cache/zotero-browser/files"
+# Fields the broker keeps for itself and does not show in a job.
+PRIVATE_FIELDS = ("read", "claimed_at")
+NOT_STARTED = {"ok": False, "state": "not_started",
+               "error": "The Connector asked for more work without taking up this job, so it never started it; submit it again"}
 
 
 class BridgeError(RuntimeError):
@@ -163,23 +167,41 @@ class Broker:
                 del self.jobs[oldest["id"]]
             job_id = str(uuid.uuid4())
             self.jobs[job_id] = {"id": job_id, "state": "queued", "request": data}
-            return dict(self.jobs[job_id])
+            return self._view(self.jobs[job_id])
 
-    def poll(self, client):
+    def poll(self, client, stamp=None):
+        """Hand the Connector the next job, one at a time.
+
+        stamp is the signed time of the poll request, in the Connector's whole
+        seconds. The Connector polls only while it holds no job whose result it
+        has not delivered, so a poll stamped later than the poll that claimed a
+        running job shows that the claim never reached it, for example because
+        the reply was lost. That job never started and is closed as such, rather
+        than holding every later job until the broker restarts. A late copy of
+        an older poll carries an older stamp and changes nothing.
+        """
         if not isinstance(client, str) or not 1 <= len(client) <= 128:
             raise BridgeError("Invalid Connector client ID")
         with self.lock:
             if self.client and self.client != client:
                 raise BridgeError("Another Connector is paired with this broker; use a separate port/token")
             self.client, self.last_seen = client, time.monotonic()
+            if stamp is not None:
+                for job in self.jobs.values():
+                    if job["state"] == "running" and job.get("claimed_at") is not None and stamp > job["claimed_at"]:
+                        job.update(state="done", result=dict(NOT_STARTED))
             # Serialize browser actions, including while a save awaits human input.
             if any(j["state"] == "running" for j in self.jobs.values()):
                 return None
             for job in self.jobs.values():
                 if job["state"] == "queued":
-                    job["state"] = "running"
-                    return dict(job)
+                    job.update(state="running", claimed_at=stamp)
+                    return self._view(job)
             return None
+
+    @staticmethod
+    def _view(job):
+        return {key: value for key, value in job.items() if key not in PRIVATE_FIELDS}
 
     def finish(self, job_id, client, result):
         with self.lock:
@@ -197,7 +219,7 @@ class Broker:
                 else:
                     result = {**result, "ok": False, "error": "Connector reported a download but delivered no file"}
             job.update(state="done", result=result)
-            return dict(job)
+            return self._view(job)
 
     def store_file(self, job_id, client, content_type, name, stream, size, signed_digest):
         """Write a fetch job's download to a private file, once."""
@@ -233,7 +255,7 @@ class Broker:
             if job_id not in self.jobs:
                 raise BridgeError("Unknown job; the broker keeps the latest results only, and only while it runs")
             job = self.jobs[job_id]
-            view = {key: value for key, value in job.items() if key != "read"}
+            view = self._view(job)
             # Once a caller has read a finished result, it may make room first.
             if job["state"] == "done":
                 job["read"] = True
@@ -264,7 +286,10 @@ def make_server(token: str, port: int = DEFAULT_PORT, file_dir: str = DEFAULT_FI
             self.wfile.write(payload)
 
         def authenticated(self):
-            """Return the request nonce when its signature is valid and new."""
+            """Return the request nonce when its signature is valid and new.
+
+            The request's signed time is kept as self.stamp for the job loop.
+            """
             try:
                 stamp = int(self.headers.get("X-Bridge-Time", ""))
             except ValueError:
@@ -278,6 +303,7 @@ def make_server(token: str, port: int = DEFAULT_PORT, file_dir: str = DEFAULT_FI
             expected = _mac(token, "zotero-browser-request", self.command, self.path, stamp, nonce, digest)
             if not hmac.compare_digest(auth[7:].encode(), expected.encode()) or not broker.fresh_nonce(nonce):
                 return None
+            self.stamp = stamp
             return nonce
 
         def dispatch(self):
@@ -314,7 +340,7 @@ def make_server(token: str, port: int = DEFAULT_PORT, file_dir: str = DEFAULT_FI
                 elif self.command == "POST" and self.path == "/jobs":
                     result = broker.submit(data)
                 elif self.command == "POST" and self.path == "/poll":
-                    result = {"protocol": PROTOCOL, "brokerID": broker.id, "job": broker.poll(data.get("client"))}
+                    result = {"protocol": PROTOCOL, "brokerID": broker.id, "job": broker.poll(data.get("client"), self.stamp)}
                 elif self.command == "GET" and self.path.startswith("/jobs/"):
                     result = broker.get(self.path[6:])
                 elif self.command == "POST" and self.path.startswith("/jobs/"):
@@ -427,7 +453,7 @@ def save_batch(client, urls, target=None, interval=2.0, timeout=120, destination
             entry["result"] = result
             if result["ok"]:
                 report["completed"].append(entry)
-            elif result.get("state") in ("needs_user_action", "loading", "no_items"):
+            elif result.get("state") in ("needs_user_action", "loading", "no_items", "not_started"):
                 report["deferred"].append(entry)
             else:
                 report["failed"].append(entry)

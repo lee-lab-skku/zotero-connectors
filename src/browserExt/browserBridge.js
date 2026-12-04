@@ -338,7 +338,11 @@ Zotero.BrowserBridge = new class {
 		if (response.headers.get('X-Bridge-Proof') !== proof) {
 			throw new Error('Browser bridge response is not from the paired broker');
 		}
-		if (!response.ok) throw new Error(`Browser bridge HTTP ${response.status}`);
+		if (!response.ok) {
+			const error = new Error(`Browser bridge HTTP ${response.status}`);
+			error.status = response.status;
+			throw error;
+		}
 		return JSON.parse(text);
 	}
 
@@ -460,12 +464,24 @@ Zotero.BrowserBridge = new class {
 		}
 	}
 
+	// How long the Connector waits for one job. The broker hands out the next
+	// job only after this one's result, so a save that never settles, such as
+	// a message the page never answers, would otherwise hold every later job.
+	// It is generous because a save can wait for publisher retries or for the
+	// user to pick items. Running out does not stop the save, which may still
+	// finish, so the result says that its outcome is unknown.
+	JOB_DEADLINE = 10 * 60 * 1000;
+
 	async execute(request, jobId) {
 		const context = {activated: new Set(), jobId};
 		const onActivated = ({tabId}) => context.activated.add(tabId);
 		browser.tabs.onActivated.addListener(onActivated);
+		let timer;
+		const deadline = new Promise((_, reject) => {
+			timer = setTimeout(() => reject(Object.assign(new Error('job deadline'), {code: 'job_deadline'})), this.JOB_DEADLINE);
+		});
 		try {
-			const result = await this._execute(request, context);
+			const result = await Promise.race([this._execute(request, context), deadline]);
 			if (result.tab) result.tab.createdByRequest = context.createdTabId === result.tab.id;
 			if (request.close_on_success && result.tab) {
 				result.tab.closed = false;
@@ -491,6 +507,13 @@ Zotero.BrowserBridge = new class {
 			return result;
 		}
 		catch (error) {
+			if (error?.code === 'job_deadline') {
+				// The abandoned job keeps its tab: it is neither closed nor reused.
+				const id = context.createdTabId ?? request.tab_id;
+				return {ok: false, state: 'outcome_unknown',
+					...(id === undefined ? {} : {tab: {id, createdByRequest: context.createdTabId !== undefined, closed: false}}),
+					error: `Connector stopped waiting for this job after ${this.JOB_DEADLINE / 60000} minutes; it may still finish, so inspect this tab and Zotero before retrying`};
+			}
 			if (context.createdTabId === undefined) throw error;
 			this._logError(error);
 			return {ok: false, state: 'outcome_unknown',
@@ -499,6 +522,7 @@ Zotero.BrowserBridge = new class {
 				cause: this._cause(error)};
 		}
 		finally {
+			clearTimeout(timer);
 			browser.tabs.onActivated.removeListener(onActivated);
 		}
 	}
@@ -737,9 +761,21 @@ Zotero.BrowserBridge = new class {
 						// A worker restart during a save cannot safely replay the click.
 						const result = pending.result || { ok: false,
 							error: 'Connector restarted during this save; outcome unknown. Inspect Zotero before retrying' };
-						await this.request(config, `/jobs/${pending.id}`, { client: config.client, result });
+						let accepted = true;
+						try {
+							await this.request(config, `/jobs/${pending.id}`, { client: config.client, result });
+						}
+						catch (error) {
+							// The broker answered and refused this receipt, for example for a
+							// job that it had already closed. Sending it again would be
+							// refused forever and hold back every later job, so it is set
+							// aside like a receipt for a restarted broker.
+							if (error?.status !== 400) throw error;
+							await browser.storage.local.set({browserBridgeLostReceipt: pending});
+							accepted = false;
+						}
 						await browser.storage.local.remove('browserBridgePending');
-						await this._runAfterReport(pending.id);
+						if (accepted) await this._runAfterReport(pending.id);
 					}
 					this._config = config;
 					const response = await this.request(config, '/poll', { client: config.client });

@@ -42,7 +42,7 @@ class BrowserBridgeTests(unittest.TestCase):
         job = self.client.request("/jobs", {"action": "save", "tab_id": 8, "target": "L4"})
         claimed = self.client.request("/poll", {"client": "extension-one"})["job"]
         self.assertEqual(claimed["request"]["target"], "L4")
-        self.assertIsNone(self.client.request("/poll", {"client": "extension-one"})["job"])
+        self.assertEqual(set(claimed), {"id", "state", "request"})
         result = {"ok": True, "sessionID": "session-one", "target": "L4", "items": []}
         self.client.request("/jobs/" + job["id"], {"client": "extension-one", "result": result})
         self.assertEqual(self.client.wait(job["id"], 1)["result"], result)
@@ -59,6 +59,43 @@ class BrowserBridgeTests(unittest.TestCase):
             self.client.wait(job["id"], 0)
         self.assertEqual(broker.get(job["id"])["state"], "running")
         self.assertIsNone(broker.poll("one"))
+
+    def test_a_later_poll_closes_a_claim_that_never_reached_the_connector(self):
+        broker = self.server.broker
+        lost = broker.submit({"action": "save", "tab_id": 3})
+        self.assertEqual(broker.poll("one", 100)["id"], lost["id"])
+        # The same second, or a late copy of an older poll, leaves the claim alone.
+        self.assertIsNone(broker.poll("one", 100))
+        self.assertIsNone(broker.poll("one", 99))
+        self.assertEqual(broker.get(lost["id"])["state"], "running")
+        nxt = broker.submit({"action": "tabs"})
+        # The Connector polls again only once it holds no job, so this claim was lost.
+        self.assertEqual(broker.poll("one", 111)["id"], nxt["id"])
+        closed = broker.get(lost["id"])
+        self.assertEqual(closed["state"], "done")
+        self.assertEqual(closed["result"]["state"], "not_started")
+        self.assertFalse(closed["result"]["ok"])
+        self.assertNotIn("claimed_at", closed)
+        # A result for the closed job is refused rather than taken as its outcome.
+        with self.assertRaisesRegex(BridgeError, "Conflicting result"):
+            broker.finish(lost["id"], "one", {"ok": True})
+        # A job whose result arrived is never closed by a later poll.
+        broker.finish(nxt["id"], "one", {"ok": True, "tabs": []})
+        self.assertIsNone(broker.poll("one", 200))
+        self.assertEqual(broker.get(nxt["id"])["result"], {"ok": True, "tabs": []})
+
+    def test_polls_over_http_carry_their_signed_time(self):
+        from unittest.mock import patch
+
+        job = self.client.request("/jobs", {"action": "tabs"})
+        with patch("zotero_browser.bridge.time.time", return_value=1_000_000.0):
+            self.assertEqual(self.client.request("/poll", {"client": "extension-one"})["job"]["id"], job["id"])
+        with patch("zotero_browser.bridge.time.time", return_value=1_000_000.5):
+            self.assertIsNone(self.client.request("/poll", {"client": "extension-one"})["job"])
+        self.assertEqual(self.client.request("/jobs/" + job["id"])["state"], "running")
+        with patch("zotero_browser.bridge.time.time", return_value=1_000_001.0):
+            self.client.request("/poll", {"client": "extension-one"})
+        self.assertEqual(self.client.request("/jobs/" + job["id"])["result"]["state"], "not_started")
 
     def test_second_extension_cannot_claim_jobs(self):
         broker = self.server.broker
@@ -328,6 +365,18 @@ class BrowserBatchTests(unittest.TestCase):
         results = [{"ok": False, "state": "no_items", "desktopSaved": False, "tab": {"id": 1, "closed": False}},
                    {"ok": True, "tab": {"id": 2, "closed": True}}]
         client.wait.side_effect = [{"result": r} for r in results]
+        with patch("zotero_browser.bridge.time.sleep"):
+            report = save_batch(client, ["https://example.org/a", "https://example.org/b"], "L4")
+        self.assertEqual([len(report[k]) for k in ["completed", "deferred", "failed", "unattempted"]], [1, 1, 0, 0])
+        self.assertFalse(report["stopped"])
+
+    def test_batch_defers_a_job_the_connector_never_started(self):
+        from unittest.mock import Mock, patch
+
+        from zotero_browser.bridge import NOT_STARTED, save_batch
+        client = Mock()
+        client.request.side_effect = lambda path, data=None: {"connected": True} if path == "/status" else {"id": data["url"]}
+        client.wait.side_effect = [{"result": dict(NOT_STARTED)}, {"result": {"ok": True, "tab": {"id": 2, "closed": True}}}]
         with patch("zotero_browser.bridge.time.sleep"):
             report = save_batch(client, ["https://example.org/a", "https://example.org/b"], "L4")
         self.assertEqual([len(report[k]) for k in ["completed", "deferred", "failed", "unattempted"]], [1, 1, 0, 0])

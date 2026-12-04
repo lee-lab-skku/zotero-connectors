@@ -271,6 +271,15 @@ zotero-browser --json result JOB_ID --timeout 180
 
 Do not submit another save to recover a lost response.
 The broker claims jobs once; a disconnected or restarted extension does not replay an uncertain click.
+
+Two safeguards keep one job from holding back every later one:
+
+- **Lost claims**: When the reply that hands a job to the Connector is lost, the Connector never starts it and asks for work again.
+  The broker then reports that job as `state: not_started`, and submitting it again is safe.
+- **Job deadline**: The Connector waits at most 10 minutes for one job, which leaves room for publisher retries and for the user to pick items.
+  A job that has not settled by then is reported as `state: outcome_unknown`, and its tab stays open.
+  The save itself is not stopped and may still finish, so inspect the tab and Zotero before retrying.
+
 Results are retained in memory until the broker exits, for the latest 1000 jobs.
 Beyond that the broker drops the oldest finished job, first among those whose result a caller has read, and never an unfinished one.
 Inspect Zotero before restarting or retrying an unresolved save.
@@ -290,6 +299,7 @@ A failure can occur after metadata was saved; inspect that result before retryin
 Claimed jobs are not replayed after a lost response or worker restart.
 The extension retains a pending receipt until the same broker acknowledges it; the broker retains results only for its process lifetime.
 After a broker restart the extension sets such a receipt aside as `browserBridgeLostReceipt` in its storage, which the command cannot read, so inspect Zotero for a save that was running then.
+A receipt that the broker refuses, such as one for a job it has already closed, is set aside the same way instead of resent.
 
 ## Background tabs and responsibility boundaries
 
@@ -343,7 +353,7 @@ The command saves sequentially in background tabs, with a default two-second int
 Confirmed saves close eligible request-created tabs using the same conservative cleanup rules as `save`.
 It never focuses tabs during the automatic pass.
 
-Completed challenge/loading results, detected multiple-item selectors and translations with no items are collected in `deferred`; terminal partial-save failures are collected in `failed`.
+Completed challenge/loading results, detected multiple-item selectors, translations with no items and jobs the Connector never started are collected in `deferred`; terminal partial-save failures are collected in `failed`.
 After the pass, review the combined report and handle retained tabs together, using `focus` only when interaction is needed.
 Do not resubmit a partial save before checking its items and attachments.
 User-touched successful tabs remain open; the caller must not close them to force a completely empty success-tab list.
@@ -357,6 +367,7 @@ An unexpected prompt inside an already-running translator/download may therefore
 The broker serializes commands, so a still-running save holds back `focus`/`inspect`, and after about 15 seconds `status` reports `connected: false` and new commands are refused until it ends.
 Ask the user to visit that tab directly while recovering the original result.
 
+A save that never settles ends for the bridge at the [job deadline](#results-and-retries) of 10 minutes.
 Do not combine a second independent batch with an unresolved first batch on the same broker.
 Update the Connector and zotero-browser together for batch preflight deferral.
 
@@ -402,6 +413,7 @@ The broker refuses a bad signature, a time more than two minutes off, or a repea
 The extension and the command act only on responses with that proof, so a process that takes over the port while the broker is down learns no token and can neither issue jobs nor fake results.
 A file upload is accepted only when its content matches the signed digest.
 The CLI submits `/jobs`, the extension claims work through `/poll` and acknowledges `/jobs/ID`.
+A poll signed after the claiming one closes a running job as never started, since the extension polls only while holding no unreported job.
 One broker pairs to one extension profile and serializes jobs.
 The extension setting `browserBridge` is stored in local extension storage with `enabled`, `port`, `token` and a stable `client` ID.
 Do not put pairing tokens in diagnostics.
@@ -409,6 +421,7 @@ Do not put pairing tokens in diagnostics.
 Run the lightweight contract tests with `node --test test/browserBridge.unit.cjs`.
 They also drive the Connector's polling loop against a fake broker and extension storage.
 That covers claiming and reporting a job, resending an unacknowledged result, worker and broker restarts, and replies without the broker's proof.
+It also covers a receipt the broker refuses and a job that reaches the deadline.
 The normal build and existing browser suite remain available through the repository's build and test commands.
 
 The broker and command tests run without a browser or a user's Zotero library:
@@ -418,6 +431,7 @@ PYTHONPATH=agent/src python3 -m unittest discover -s agent/tests
 ```
 
 They exercise real loopback HTTP authentication, group-target request forwarding, single dispatch, result recovery, the connected state, token-file creation and batch pacing.
+They also check that a later poll closes a claim that never reached the Connector, while a late copy of an older poll does not.
 When a command, option or result field changes, update this document and the [zotero-browser skill](../agent/skills/zotero-browser/SKILL.md) in the same change.
 
 For the full browser transport test, build first; `PYTHON` selects the interpreter that runs the broker from `agent/src`:

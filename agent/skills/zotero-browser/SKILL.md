@@ -84,6 +84,7 @@ The flags and results behave as follows:
 - **Serialized jobs**: The broker runs one job at a time, so other commands wait behind a running save.
   Once that save has run about 15 seconds, `status` reports `connected: false` and new commands are refused until it ends.
   Ask the user to visit that tab directly meanwhile.
+  The Connector gives up waiting on a job after 10 minutes and reports `outcome_unknown`, though the save may still finish.
 
 `open URL` and `save --url` open their tab in the background, without focusing the window.
 `--foreground` opens it in the active tab instead; to show a tab to the user later, use `focus`.
@@ -106,11 +107,13 @@ These states create no item:
   `tab.challengeMarkers` names the widgets; this is a heuristic, not a diagnosis of access rights.
 - **`state: no_items`**: The save started, but the translator returned no items, so nothing reached Zotero.
   The page may not have finished filling in; `inspect` the same tab and save it again with `--tab-id` once it has settled.
+- **`state: not_started`**: The Connector never received the job, for example because a reply was lost, so it did nothing.
+  Submitting the same request again is safe.
 - **`state: translator_failed`**: The translator failed, and a PDF save does not fall back to a webpage item, so nothing reached Zotero.
   With `httpStatus` 403 or 429 the publisher refused the request, often for the next papers too.
   Stop saving from that publisher, check access or wait, then retry the same tab with `--tab-id`.
 
-`state: outcome_unknown` is different: an exception followed the opening of the tab, so whether anything was saved is not known.
+`state: outcome_unknown` is different: an exception followed the opening of the tab, or the job passed the 10-minute deadline, so whether anything was saved is not known.
 Inspect the retained tab and the library before any retry.
 `cause` gives the exception's message as a hint, also beside a "Browser save failed" error on an existing tab.
 
@@ -193,7 +196,7 @@ Separate `save` calls have no gap, so pace them yourself.
 The report under `data` replaces the single-job `data.result` with these lists:
 
 - **`completed`**: Confirmed saves.
-- **`deferred`**: Tabs left loading, needing user action, or with no translated items, to handle together after the pass, using `focus` only when the user must act.
+- **`deferred`**: Tabs left loading, needing user action or with no translated items, and jobs never started; handle them together after the pass, using `focus` only when the user must act.
 - **`failed`**: Errors, including partial saves that need inspection before any retry.
 - **`unattempted`**: URLs not submitted because the pass stopped.
 

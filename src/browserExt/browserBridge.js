@@ -364,10 +364,23 @@ Zotero.BrowserBridge = new class {
 		}
 		const url = new URL(tab.url);
 		const info = Zotero.Connector_Browser.getTabInfo(tab.id);
-		const challenge = /just a moment|attention required|access denied|verify (you|that)|captcha|security check|robot check/i.test(tab.title || '');
+		const translators = info.translators || [];
 		return { id: tab.id, title: tab.title, url: url.origin + url.pathname,
-			state: challenge ? 'needs_user_action' : (tab.status === 'complete' && (info.detectionDone || info.isPDF || info.uninjectable) ? 'ready' : 'loading'),
-			translators: (info.translators || []).map(t => t.label), isPDF: !!info.isPDF };
+			state: this._challengeTitle(tab.title, translators.length || info.isPDF) ? 'needs_user_action'
+				: (tab.status === 'complete' && (info.detectionDone || info.isPDF || info.uninjectable) ? 'ready' : 'loading'),
+			translators: translators.map(t => t.label), isPDF: !!info.isPDF };
+	}
+
+	// A title that is nothing but a challenge page's own, such as Cloudflare's
+	// "Just a moment...", holds the page. Challenge words elsewhere in a title
+	// hold it only when no translator or PDF was detected, since an article can
+	// be about CAPTCHAs or access control and then carries its own title.
+	_challengeTitle(title, recognized) {
+		const text = String(title || '').replace(/\s+/g, ' ').trim();
+		if (/^(just a moment(\.\.\.|…)?|attention required!?( \| cloudflare)?|access denied|verify you are (a )?human|security check|robot check|are you a robot\??|captcha)$/i.test(text)) {
+			return true;
+		}
+		return !recognized && /just a moment|attention required|access denied|verify (you|that)|captcha|security check|robot check/i.test(text);
 	}
 
 	// Adds the page's own challenge widgets to the title check. A widget beside a

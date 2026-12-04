@@ -128,7 +128,9 @@ The Connector waits up to 30 seconds for page detection.
 
 These pre-save states create no item:
 
-- **`state: needs_user_action`**: A common challenge-page title, a Cloudflare interstitial in the page, or a visible Turnstile, reCAPTCHA or hCaptcha widget where no translator was detected.
+- **`state: needs_user_action`**: A title that is only a challenge page's own, such as "Just a moment..." or "Access Denied", or a Cloudflare interstitial in the page.
+  Challenge words within a longer title, such as "CAPTCHA" or "security check", count only where no translator or PDF was detected.
+  So does a visible Turnstile, reCAPTCHA or hCaptcha widget, and an article about CAPTCHAs therefore saves normally.
   `tab.challengeMarkers` names the visible widgets, also when one sits beside a translator, as in a login form on an article page.
 - **`state: loading`**: Page detection did not finish within the wait.
   A tab whose first page had not loaded at all reports `url: null`.

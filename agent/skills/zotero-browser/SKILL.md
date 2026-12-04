@@ -101,7 +101,8 @@ These states create no item:
 - **`state: loading`**: The page was not ready in time, which may mean a slow or unsupported page.
   `waitingFor: translator` marks a loaded page without a detected translator, and `tab.url: null` a page that had not loaded at all.
   It is not evidence of a CAPTCHA or of a need for user action; inspect the same tab later.
-- **`state: needs_user_action`**: The page title looks like a challenge page, or the page shows a Cloudflare interstitial or a visible CAPTCHA widget with no translator detected.
+- **`state: needs_user_action`**: The title is a challenge page's own, such as "Just a moment...", or the page shows a Cloudflare interstitial.
+  Challenge words inside a longer title and visible CAPTCHA widgets count only where no translator or PDF was detected.
   `tab.challengeMarkers` names the widgets; this is a heuristic, not a diagnosis of access rights.
 - **`state: no_items`**: The save started, but the translator returned no items, so nothing reached Zotero.
   The page may not have finished filling in; `inspect` the same tab and save it again with `--tab-id` once it has settled.

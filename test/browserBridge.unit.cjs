@@ -294,6 +294,23 @@ test('an interstitial challenge page needs the user even with a detected transla
     assert.equal(saved.ok,false);assert.equal(saved.state,'needs_user_action');assert.equal(c.calls.length,0);
 });
 
+test('challenge words in an article title hold the page only when nothing was recognized', async () => {
+    const inspect = async (title, info) => {
+        const c = context();
+        c.browser.tabs.get = async id => ({id, url: 'https://journal.example/article', status: 'complete', title});
+        if (info) c.Zotero.Connector_Browser.getTabInfo = () => info;
+        return (await c.Zotero.BrowserBridge.execute({action: 'inspect', tab_id: 1})).tab.state;
+    };
+    const article = 'CAPTCHA-based access denied pages: a security check | Journal of Tests';
+    assert.equal(await inspect(article), 'ready');
+    assert.equal(await inspect(article, {detectionDone: true, isPDF: true, translators: []}), 'ready');
+    assert.equal(await inspect(article, {detectionDone: true, translators: []}), 'needs_user_action');
+    // A title that is only a challenge page's own holds the page regardless.
+    for (const title of ['Just a moment...', 'Just a moment…', 'Attention Required! | Cloudflare', 'Access Denied', 'Are you a robot?']) {
+        assert.equal(await inspect(title), 'needs_user_action', title);
+    }
+});
+
 test('a visible CAPTCHA holds a page only when no translator was detected', async () => {
     const beside=tabPageContext({widgets:[{token:'g-recaptcha'}]});
     const article=await beside.Zotero.BrowserBridge.execute({action:'inspect',tab_id:9});

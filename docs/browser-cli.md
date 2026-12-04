@@ -153,6 +153,7 @@ Do not treat a fresh profile's failure as proof that your ordinary authenticated
 - **`pdf`**: The `citation_pdf_url`, or `null`.
 - **`supplementary`**: Links to other documents whose text or path uses words publishers give supplementary files, such as "Supporting Information", `-sup-0001-`, `suppl_file`, `suppdata` or `mmc1`.
   Springer Nature's `_MOESM1_` file names, PLOS file DOIs ending in `.s001`, and MDPI's article path plus `/s1` also match, whatever the link text.
+  MDPI's path takes the volume form `/2073-4360/12/4/875/s1` or the DOI form `/article/10.3390/polym14132708/s1`.
 - **`challengeMarkers`**: Names of visible challenge widgets in the page, or of a Cloudflare interstitial: `cloudflare`, `recaptcha` or `hcaptcha`.
 
 Each returned URL keeps only its origin and path, as tab listings do, because query strings can carry publisher access tokens.

@@ -122,11 +122,13 @@ Zotero.BrowserBridge = new class {
 	// Elsevier "mmc1". Springer Nature names every such file "_MOESM<n>_", also
 	// where the link text is only "Peer Review File" or "Figure S1". PLOS links
 	// a file by its DOI, which ends in ".s001", and MDPI by the article path
-	// plus "/s1". Matches are candidates for the caller to verify.
+	// plus "/s1", in its volume form "/<issn>/<vol>/<issue>/<n>/s1" or its DOI
+	// form "/article/10.3390/<id>/s1". Matches are candidates for the caller to
+	// verify.
 	PAGE_LIMITS = {meta: 400, perName: 50, links: 50, text: 300, url: 4000,
 		supplementary: 'supplement|supporting[\\s_-]*info|\\bESI\\b|suppl_file|suppdata|downloadSupplement'
 			+ '|\\bmmc\\d+|sup-\\d{3,4}|_si_\\d+|extended[\\s_-]*data|source[\\s_-]*data|appendix'
-			+ '|_MOESM\\d+_|\\.s\\d{3}$|/\\d+/\\d+/\\d+/s\\d+$'};
+			+ '|_MOESM\\d+_|\\.s\\d{3}$|/\\d+/\\d+/\\d+/s\\d+$|/article/10\\.\\d{4,9}/[^/]+/s\\d+$'};
 
 	// Query strings and fragments can carry publisher access tokens, as in tab
 	// listings, so returned URLs keep only the origin and path.

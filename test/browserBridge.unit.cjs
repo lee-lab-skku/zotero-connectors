@@ -253,7 +253,10 @@ test('read returns citation meta, DOI, PDF and supplementary links without query
             ['Peer Review File','https://static-content.example/esm/art%3A10.1038%2Fs1/MediaObjects/41467_2023_1_MOESM2_ESM.pdf'],
             ['https://doi.org/10.1371/journal.pone.0115069.s001','https://doi.org/10.1371/journal.pone.0115069.s001'],
             ['ZIP-Document','https://journal.example/2073-4360/12/4/875/s1'],['Section 1','https://journal.example/2073-4360/12/4/875/htm'],
-            ['Article','https://doi.org/10.3390%2Fs24010186']],
+            ['Article','https://doi.org/10.3390%2Fs24010186'],
+            ['ZIP-Document, 1.2 MB','https://journal.example/article/10.3390/polym14132708/s1'],
+            ['Sensors article','https://journal.example/article/10.3390/s24010186'],
+            ['Article page','https://journal.example/article/10.3390/polym14132708/htm']],
         widgets:[{token:'cf-turnstile'}]});
     // Compare plain copies, since objects made inside the vm context have its own prototypes.
     const result=JSON.parse(JSON.stringify(await c.Zotero.BrowserBridge.execute({action:'read',tab_id:9})));
@@ -271,7 +274,8 @@ test('read returns citation meta, DOI, PDF and supplementary links without query
         ['Supplementary information PDF','https://journal.example/suppdata/d0/py/d0py1.pdf',false],
         ['Peer Review File','https://static-content.example/esm/art%3A10.1038%2Fs1/MediaObjects/41467_2023_1_MOESM2_ESM.pdf',false],
         ['https://doi.org/10.1371/journal.pone.0115069.s001','https://doi.org/10.1371/journal.pone.0115069.s001',false],
-        ['ZIP-Document','https://journal.example/2073-4360/12/4/875/s1',false]]);
+        ['ZIP-Document','https://journal.example/2073-4360/12/4/875/s1',false],
+        ['ZIP-Document, 1.2 MB','https://journal.example/article/10.3390/polym14132708/s1',false]]);
     assert.deepEqual(page.challengeMarkers,['cloudflare']);
     assert.ok(!JSON.stringify(result).includes('secret'));
 });

@@ -741,15 +741,41 @@ Zotero.BrowserBridge = new class {
 		return { ...result, ok: true };
 	}
 
+	// Called for every change to extension storage. A change to the pairing ends
+	// the wait of an unpaired loop.
+	_onStorageChanged(changes, area) {
+		if (area !== 'local' || !changes?.browserBridge) return;
+		this._pairingChanged = true;
+		this._wake?.();
+	}
+
+	_untilPairingChanges() {
+		if (this._pairingChanged) return Promise.resolve();
+		return new Promise(resolve => {
+			this._wake = () => {
+				this._wake = null;
+				resolve();
+			};
+		});
+	}
+
 	async start() {
 		if (this.started) return;
 		this.started = true;
 		while (true) {
+			// Without a usable pairing the loop waits for the pairing to change
+			// instead of reading storage every second. Each such read is an
+			// extension API call, which in a Manifest V3 service worker restarts
+			// the idle timer, so the worker of a Connector that never uses the
+			// bridge would never sleep.
+			let unpaired = false;
 			try {
+				this._pairingChanged = false;
 				const stored = await browser.storage.local.get(['browserBridge', 'browserBridgePending']);
 				const config = stored.browserBridge;
-				if (config?.enabled && /^[A-Za-z0-9_-]{32,}$/.test(config.token)
-					&& Number.isInteger(config.port) && config.port > 0 && config.port < 65536) {
+				unpaired = !(config?.enabled && /^[A-Za-z0-9_-]{32,}$/.test(config.token)
+					&& Number.isInteger(config.port) && config.port > 0 && config.port < 65536);
+				if (!unpaired) {
 					const status = await this.request(config, '/status');
 					let pending = stored.browserBridgePending;
 					if (pending && pending.brokerID !== status.brokerID) {
@@ -807,8 +833,12 @@ Zotero.BrowserBridge = new class {
 			catch (_) {
 				// Retry transport only. A claimed save is never automatically replayed.
 			}
-			await new Promise(resolve => setTimeout(resolve, 1000));
+			if (unpaired) await this._untilPairingChanges();
+			else await new Promise(resolve => setTimeout(resolve, 1000));
 		}
 	}
 };
+// Registered when the background script loads, so that a change to the
+// pairing also wakes a Manifest V3 worker that has gone to sleep.
+browser.storage?.onChanged?.addListener((changes, area) => Zotero.BrowserBridge._onStorageChanged(changes, area));
 Zotero.initDeferred.promise.then(() => Zotero.BrowserBridge.start());

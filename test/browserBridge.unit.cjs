@@ -766,15 +766,45 @@ function loopContext({passes = 3, stored = {}} = {}) {
 }
 const idlePass = ['GET /status', 'POST /poll'];
 
-test('an unpaired, disabled or malformed pairing sends nothing to the broker', async () => {
+const settle = async () => { for (let n = 0; n < 20; n++) await new Promise(resolve => setImmediate(resolve)); };
+
+test('an unpaired, disabled or malformed pairing sends nothing and waits for the pairing to change', async () => {
     const paired = {enabled: true, port: 23120, token: 'k'.repeat(40), client: 'client-one'};
     for (const browserBridge of [undefined, {...paired, enabled: false}, {...paired, token: 'short'},
             {...paired, token: 'k'.repeat(39) + ' '}, {...paired, port: 0}, {...paired, port: '23120'}]) {
-        const c = loopContext({stored: {browserBridge}});
+        const c = loopContext({passes: 1, stored: {browserBridge}});
+        let reads = 0; const get = c.browser.storage.local.get;
+        c.browser.storage.local.get = keys => { reads++; return get(keys); };
         c.jobs.push({id: 'job-1', request: {action: 'tabs'}});
-        assert.deepEqual(await c.run(), []);
-        assert.equal(c.jobs.length, 1);
+        c.Zotero.BrowserBridge.start();
+        await settle();
+        // One read, then no timer and no further read until the pairing changes.
+        assert.deepEqual(c.trace(), []); assert.equal(reads, 1);
+        c.Zotero.BrowserBridge._onStorageChanged({browserBridgePending: {}}, 'local');
+        c.Zotero.BrowserBridge._onStorageChanged({browserBridge: {}}, 'sync');
+        await settle();
+        assert.equal(reads, 1);
+        c.store.browserBridge = paired;
+        c.Zotero.BrowserBridge._onStorageChanged({browserBridge: {newValue: paired}}, 'local');
+        await c.parked;
+        assert.equal(reads, 2);
+        assert.deepEqual(c.trace().slice(0, 3), ['GET /status', 'POST /poll', 'set browserBridgePending']);
     }
+});
+
+test('a pairing change between the read and the wait is not missed', async () => {
+    const paired = {enabled: true, port: 23120, token: 'k'.repeat(40), client: 'client-one'};
+    const c = loopContext({passes: 1, stored: {browserBridge: {...paired, enabled: false}}});
+    const get = c.browser.storage.local.get;
+    let first = true;
+    c.browser.storage.local.get = async keys => {
+        const value = await get(keys);
+        if (first) { first = false; c.store.browserBridge = paired; c.Zotero.BrowserBridge._onStorageChanged({browserBridge: {}}, 'local'); }
+        return value;
+    };
+    c.Zotero.BrowserBridge.start();
+    await c.parked;
+    assert.deepEqual(c.trace(), idlePass);
 });
 
 test('the job loop stores a claimed job before running it and reports its result once', async () => {

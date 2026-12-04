@@ -225,6 +225,8 @@ Tab listings omit URL query strings and fragments.
 Use a different port and token for each browser profile.
 Safari is not supported by this transport.
 
+While unpaired, the Connector does not poll; it waits for the pairing setting in extension storage to change.
+
 ## Results and retries
 
 A save waits for the Connector's translator and attachment-saving operations.

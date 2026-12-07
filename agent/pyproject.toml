@@ -7,7 +7,7 @@ name = "zotero-browser"
 dynamic = ["version"]
 description = "Save through a paired browser Zotero Connector from the command line"
 readme = "README.md"
-license = "AGPL-3.0-or-later"
+license = "AGPL-3.0-only"
 requires-python = ">=3.10"
 dependencies = []
 

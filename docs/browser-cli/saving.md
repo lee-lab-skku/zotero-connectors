@@ -7,6 +7,7 @@ PLANNED OVERVIEW saving.
 `--target` is a guard: it requires that target to be selected in Zotero before starting the save.
 It does not silently change Zotero's destination.
 Omitting it uses the currently selected target, like clicking the toolbar button.
+
 Connector `L`/`C` IDs are desktop tree IDs, not web API group IDs or item keys.
 Group saves use the same selected-target path as manual saves; no personal-library search is used to infer success.
 
@@ -28,14 +29,16 @@ These pre-save states create no item:
 
 They are observations based on page state, not a diagnosis of subscription rights or the challenge provider.
 
-If a CAPTCHA is visibly in progress or reported as active, defer that tab instead of starting or resubmitting a save.
-A helper beginning verification, an enabled save button, a detected translator or `inspect` reporting `ready` is insufficient to establish clearance: detection by title and known widgets can miss a challenge drawn some other way.
-Confirm that verification has finished from the page or the user, then inspect and resume the same tab.
-Complete any login or human-verification prompt in the paired browser, then retry `zotero-browser save --tab-id ID` on that same tab.
-The tool does not solve CAPTCHAs and does not import another browser profile's login session.
-A publisher can also challenge a PDF request after metadata is created; those results may contain a partial save receipt and require inspecting the Connector's visible prompt.
-Saving that tab again reopens its session without saving anything new, so delete the partial item, close the tab and save the URL again.
-Do not treat one profile's failure as proof that another profile, with its own sign-ins, cannot download the paper.
+These rules apply to human verification, sign-ins and publisher challenges:
+
+- **Active CAPTCHA**: If a CAPTCHA is visibly in progress or reported as active, defer that tab instead of starting or resubmitting a save.
+  A helper beginning verification, an enabled save button, a detected translator or `inspect` reporting `ready` is insufficient to establish clearance: detection by title and known widgets can miss a challenge drawn some other way.
+  Confirm that verification has finished from the page or the user, then inspect and resume the same tab.
+- **Login or verification prompt**: Complete any login or human-verification prompt in the paired browser, then retry `zotero-browser save --tab-id ID` on that same tab.
+  The tool does not solve CAPTCHAs and does not import another browser profile's login session.
+- **Challenge after metadata**: A publisher can also challenge a PDF request after metadata is created; those results may contain a partial save receipt and require inspecting the Connector's visible prompt.
+  Saving that tab again reopens its session without saving anything new, so delete the partial item, close the tab and save the URL again.
+- **Other profiles**: Do not treat one profile's failure as proof that another profile, with its own sign-ins, cannot download the paper.
 
 ## Results and retries
 
@@ -45,26 +48,33 @@ Use `--allow-no-pdf` when a metadata-only or webpage save is intentional.
 Metadata can already have been created when PDF acquisition fails; failures retain the save receipt under `data` in JSON output.
 
 Receipts include the save `sessionID`, selected target/library, translated item titles and attachment completion states.
-`translator` names the translator that produced the items, and `translatorFallback: true` means an earlier translator failed before it.
-With `--allow-no-pdf`, a failed translator can fall back to a webpage item, and `translator` then still names the failed translator, so check the item type.
-A later translator, such as Embedded Metadata after a site translator, can save different metadata, so verify the item.
-`connectorItemID` and `connectorAttachmentID` are session-local IDs, **not Zotero item keys**.
-A stored PDF receipt confirms the Connector's storage operation, not that the file is the complete publisher version.
+These parts of a receipt need care when reading it:
+
+- **`translator`**: `translator` names the translator that produced the items, and `translatorFallback: true` means an earlier translator failed before it.
+  With `--allow-no-pdf`, a failed translator can fall back to a webpage item, and `translator` then still names the failed translator, so check the item type.
+  A later translator, such as Embedded Metadata after a site translator, can save different metadata, so verify the item.
+- **Item and attachment IDs**: `connectorItemID` and `connectorAttachmentID` are session-local IDs, **not Zotero item keys**.
+- **Stored PDF**: A stored PDF receipt confirms the Connector's storage operation, not that the file is the complete publisher version.
+
 Use the existing library tools to inspect the resulting item and read the correct full-text attachment, especially when supplementary PDFs are present.
 
 `zotero-browser save` preserves toolbar behavior: repeating a save in the same page session reopens its result, while a reload or another tab may create another item.
 Receipts state this with `sessionReused`; a reused receipt belongs to the earlier save, and nothing new was saved.
-A translation that returns no items is the exception.
-The toolbar completes it as an empty save and reopens that empty result on the next click.
-A CLI save instead stops before writing to Zotero and reports `state: no_items`, with no `desktopSaved` receipt.
-It also clears the page session, so `save --tab-id` on the same tab translates again once the page has settled.
-A CLI save on a page whose earlier toolbar save had no items likewise translates again instead of reopening that session.
+A translation that returns no items is the exception, which the toolbar and a CLI save handle differently:
+
+- **Toolbar**: The toolbar completes it as an empty save and reopens that empty result on the next click.
+- **CLI save**: A CLI save instead stops before writing to Zotero and reports `state: no_items`, with no `desktopSaved` receipt.
+  It also clears the page session, so `save --tab-id` on the same tab translates again once the page has settled.
+  A CLI save on a page whose earlier toolbar save had no items likewise translates again instead of reopening that session.
+
 Check the library for duplicates before a new save.
 
 A translator that fails, for example because the publisher refused its citation request, is reported as `state: translator_failed`.
 The result carries `httpStatus` when the refusal had one.
-For a PDF save the Connector does not fall back to a webpage item, so nothing reaches Zotero, and the page session is cleared for a retry on the same tab.
+For a PDF save the Connector does not fall back to a webpage item, so nothing reaches Zotero.
+The page session of such a save is cleared for a retry on the same tab.
 Saves with `--allow-no-pdf` and toolbar clicks keep the upstream fallback to a webpage save.
+
 A refusal with HTTP 403 or 429 usually affects the next papers from that publisher as well, so check access or wait before retrying.
 Zotero retries a translator request refused with HTTP 429 up to ten times with growing delays, unless its `Retry-After` exceeds 64 seconds.
 Such a save can take several minutes and outlast `--timeout`; recover it with `zotero-browser result`.
@@ -110,15 +120,19 @@ A failure can occur after metadata was saved; inspect that result before retryin
 
 Claimed jobs are not replayed after a lost response or worker restart.
 The extension retains a pending receipt until the same broker acknowledges it; the broker retains results only for its process lifetime.
-After a broker restart the extension sets such a receipt aside as `browserBridgeLostReceipt` in its storage, which the command cannot read, so inspect Zotero for a save that was running then.
+After a broker restart the extension sets such a receipt aside as `browserBridgeLostReceipt` in its storage, which the command cannot read.
+So inspect Zotero for a save that was running at that restart.
 A receipt that the broker refuses, such as one for a job it has already closed, is set aside the same way instead of resent.
 
 ## Closing tabs after a save
 
 For an unattended save, add `--close-on-success` to a URL save that is not in the foreground.
-Only a tab created by that very request can be closed, after a confirmed successful receipt.
-Existing tabs (including a tab retained from an earlier open or failed save) are never automatically closed.
-Failures, uncertain outcomes and tabs activated, pinned or navigated elsewhere during saving are retained.
+These rules decide which tabs the option closes:
+
+- Only a tab created by that very request can be closed, after a confirmed successful receipt.
+- Existing tabs (including a tab retained from an earlier open or failed save) are never automatically closed.
+- Failures, uncertain outcomes and tabs activated, pinned or navigated elsewhere during saving are retained.
+
 Results expose `tab.createdByRequest`, and when cleanup is requested, `tab.closed` plus a `tab.closeReason` when retained.
 A cleanup failure does not invalidate a successful save; do not repeat the save to retry cleanup.
 Closing a tab follows storage confirmation, not independent verification of the paper's identity or completeness.
@@ -127,6 +141,7 @@ Closing a tab follows storage confirmation, not independent verification of the 
 
 Run `zotero-browser batch URL1 URL2 ... --target TARGET_ID` for new publications after checking the intended library for duplicates.
 The caller must omit existing items with missing PDFs when its policy is to report them; the batch command does not query the library or repair existing items.
+
 The command saves sequentially in background tabs, with a default two-second interval between papers (`--interval`, 0.5–60 seconds).
 Confirmed saves close eligible request-created tabs using the same conservative cleanup rules as `save`.
 It never focuses tabs during the automatic pass.
@@ -138,9 +153,12 @@ User-touched successful tabs remain open; the caller must not close them to forc
 
 The JSON envelope's `data` contains `completed`, `deferred`, `failed`, `unattempted` and `stopped`.
 Any incomplete batch returns `ok: false` and exit code 1 while preserving all outcomes.
-A timeout or unknown save outcome stops new submissions and retains the original job ID for `zotero-browser result`.
-A shared setup or destination failure also stops the pass rather than repeating it for every paper.
-So does `translator_failed`, which has no desktop save and often means the publisher is refusing requests.
+Outcomes that stop the pass include these:
+
+- A timeout or unknown save outcome stops new submissions and retains the original job ID for `zotero-browser result`.
+- A shared setup or destination failure stops the pass rather than repeating it for every paper.
+- A `translator_failed` result stops the pass; it has no desktop save and often means the publisher is refusing requests.
+
 An unexpected prompt inside an already-running translator/download may therefore stop a batch: this is not cancellation or a guarantee of fully unattended execution.
 The broker serializes commands, so a still-running save holds back `focus`/`inspect`, and after about 15 seconds `status` reports `connected: false` and new commands are refused until it ends.
 Ask the user to visit that tab directly while recovering the original result.
@@ -151,34 +169,54 @@ Update the Connector and zotero-browser together for batch preflight deferral.
 
 ## Explicit save destination
 
-`zotero-browser save --url URL --destination TARGET_ID` and `zotero-browser batch URL1 URL2 --destination TARGET_ID`
-use the Connector popup's native `updateSession` operation after saving and attachment processing finish.
+`zotero-browser save --url URL --destination TARGET_ID` and `zotero-browser batch URL1 URL2 --destination TARGET_ID` use the Connector popup's native `updateSession` operation after saving and attachment processing finish.
 Discover `L`/`C` desktop IDs with `zotero-browser targets`; these are not web API library IDs.
-The initial selected library must also allow file saving: the item is initially created there,
-then the same save session is moved to the requested library or collection, including its attachments.
-Zotero's visible selection changes. This is not an atomic save directly to the destination.
-`--target` remains an optional initial-selection guard; with batch `--destination`, it guards only
-its first paper, since the operation changes selection itself. Without `--destination`, it guards every paper.
+
+The initial selected library must also allow file saving: the item is initially created there, then the same save session is moved to the requested library or collection, including its attachments.
+Zotero's visible selection changes.
+This is not an atomic save directly to the destination.
+
+`--target` remains an optional initial-selection guard, and the papers it guards depend on `--destination`:
+
+- **With batch `--destination`**: It guards only its first paper, since the operation changes selection itself.
+- **Without `--destination`**: It guards every paper.
+
 A batch requires at least one of these options.
 
 Update zotero-browser, restart its broker and update the Connector together, then reload the extension.
-The CLI checks destination support before submitting a save. A confirmed result contains
-`destinationApplied: true` and `target` matching the requested destination.
-Movement failure/uncertainty preserves the session receipt and tab and stops the batch; inspect Zotero before retrying.
-A reused page session cannot be moved to a different destination by this command. The retained page popup
-may still show its original destination; inspect Zotero and the returned receipt instead of using that popup to retry or move it.
-Avoid editing the save popup while the automatic save/move is running.
-PDF validation still applies after movement; inspect the actual final-library item and PDF for correct content.
+The CLI checks destination support before submitting a save.
+A confirmed result contains `destinationApplied: true` and `target` matching the requested destination.
+
+These rules apply around the move:
+
+- **Failed or uncertain move**: Movement failure/uncertainty preserves the session receipt and tab and stops the batch; inspect Zotero before retrying.
+- **Reused page session**: A reused page session cannot be moved to a different destination by this command.
+  The retained page popup may still show its original destination; inspect Zotero and the returned receipt instead of using that popup to retry or move it.
+- **Running save**: Avoid editing the save popup while the automatic save/move is running.
+- **PDF validation**: PDF validation still applies after movement; inspect the actual final-library item and PDF for correct content.
+
 The move uses native session identifiers, not a library search followed by a separate item move.
 
 ## Timing controls
 
-- `zotero-browser batch --interval SECONDS` controls the gap after one paper's result and before the next submission. Default: 2 seconds; range: 0.5–60. It does not control page loading or translator detection. Individual `save` calls have no batch gap; callers pacing separate saves own their interval.
-- `zotero-browser save|batch --ready-timeout SECONDS` controls page readiness polling. Default: 30 seconds; range: 0.5–120. A PDF save waits for an actual translator or PDF even after an empty detection callback. It proceeds immediately when ready. `open` and `save --allow-no-pdf` do not require a publication translator.
-- `--timeout SECONDS` controls the CLI's wait for each job (default: 120). Choose a value larger than the readiness budget with enough time for PDF downloads. A client timeout does not cancel a running save; recover its job with `zotero-browser result`.
+- **`zotero-browser batch --interval SECONDS`**: Controls the gap after one paper's result and before the next submission.
+  Default: 2 seconds; range: 0.5&ndash;60.
+  It does not control page loading or translator detection.
+  Individual `save` calls have no batch gap; callers pacing separate saves own their interval.
+- **`zotero-browser save|batch --ready-timeout SECONDS`**: Controls page readiness polling.
+  Default: 30 seconds; range: 0.5&ndash;120.
+  A PDF save waits for an actual translator or PDF even after an empty detection callback.
+  It proceeds immediately when ready.
+  `open` and `save --allow-no-pdf` do not require a publication translator.
+- **`--timeout SECONDS`**: Controls the CLI's wait for each job (default: 120).
+  Choose a value larger than the readiness budget with enough time for PDF downloads.
+  A client timeout does not cancel a running save; recover its job with `zotero-browser result`.
 
 For example: `zotero-browser --json batch URL1 URL2 --destination TARGET_ID --interval 5 --ready-timeout 60 --timeout 180`.
-These are per-invocation options, not persistent profile settings. Update the Connector and zotero-browser, then reload the Connector, for readiness waiting.
+These are per-invocation options, not persistent profile settings.
+Update the Connector and zotero-browser, then reload the Connector, for readiness waiting.
+
 If detection expires with no translator, the result is `state: loading`, `waitingFor: translator`, and no write starts.
 This may indicate slow detection or an unsupported page; it is not proof of a CAPTCHA or a need for human intervention.
-After the automatic pass, inspect retained tabs and resume the same tab once only if a concrete condition has changed, such as a newly detected translator.
+After the automatic pass, inspect retained tabs.
+Then resume the same tab once only if a concrete condition has changed, such as a newly detected translator.

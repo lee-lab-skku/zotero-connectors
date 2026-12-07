@@ -21,6 +21,7 @@ Browsers can slow timers and rendering in minimized windows, which may delay det
 Closing discards the page, including a challenge in progress, so close a retained tab only once its outcome is settled.
 Closing the browser's last window, or the last tab in it, quits the browser; the result arrives first with `browserClosing: true`, and the window closes after it.
 The broker then reports `connected: false`, and `zotero-browser launch` starts the profile again.
+
 The Connector does not automatically focus failed tabs, solve CAPTCHAs, or control third-party challenge extensions.
 Such extensions are optional browser-environment components; page readiness determines whether saving proceeds.
 
@@ -53,23 +54,29 @@ A name keeps at most 50 values, the report at most 400 meta values and 50 links,
 
 The collector returns nothing else from the page: no body text, form values, storage or cookies.
 So a wrong tab ID, even of a mail or banking tab, exposes at most such meta tags and matching links.
+
 Supplementary candidates are a pattern match, not a verdict: a collapsed panel that loads its links on demand yields none.
 An unrelated link can also match, such as an author manuscript stored under the publisher's supplement path.
 Compare them with the page itself before concluding that a paper has no supplementary files.
-`read` neither waits for the page nor clicks anything; its `tab.state` says whether the page was still loading.
-A browser PDF viewer or a page the browser protects from extensions fails with an error.
-`read`, `find`, `fetch`, `hide` and `close` need a Connector from the same commit; an older one answers them with a generic "Browser save failed" error, although nothing was saved.
+
+`read` works within these limits:
+
+- **Page state**: `read` neither waits for the page nor clicks anything; its `tab.state` says whether the page was still loading.
+- **Protected pages**: A browser PDF viewer or a page the browser protects from extensions fails with an error.
+- **Connector version**: `read`, `find`, `fetch`, `hide` and `close` need a Connector from the same commit; an older one answers them with a generic "Browser save failed" error, although nothing was saved.
 
 ## Searching page text
 
 `zotero-browser find --tab-id ID TEXT` counts a phrase in an open tab's text and returns short excerpts around it.
 It helps check whether a page mentions a supplementary item, such as "Movie S1", before concluding that the item is missing.
 It also returns the page's links whose text or path holds the phrase, which `fetch --find` can download.
+Its matching, scope, results and links are as follows:
 
 - **Matching**: The phrase is 2 to 100 characters, matched without regard to case or runs of whitespace, as a substring rather than a word.
 - **Scope**: The top frame's text, including collapsed panels and other hidden elements, but not scripts, styles, frames or shadow DOM.
 - **Result**: `count` up to 1000, and at most ten `excerpts` of about 80 characters on each side of a match; `truncated: true` says not every match has an excerpt.
-- **Links**: `links` holds at most ten links to other documents whose text or path holds the phrase, each with its text and its URL without the query string.
+- **Links**: `links` holds at most ten links to other documents whose text or path holds the phrase.
+  Each has its text and its URL without the query string.
   `linksTruncated: true` says the page has more, so a narrower phrase is needed to reach them.
 
 Unlike `read`, `find` returns page text, limited to the neighbourhood of the caller's phrase, and any link that holds the phrase.
@@ -81,15 +88,19 @@ Use it on publication tabs; in a profile that also holds personal tabs, a wrong 
 `--pdf` downloads the page's `citation_pdf_url` instead.
 With `--find TEXT`, `--candidate N` counts in the `links` that `find TEXT` returns for the tab, which reaches a file that the pattern of `read` does not know.
 The pattern therefore need not name every publisher: a file that `find` shows as a link can be fetched.
+
 The browser downloads it with its own cookies, as the Connector downloads PDFs, and then sends the whole file to the broker.
 Another site receives only the page's origin as referrer, as in Connector saves.
+The downloaded file is accepted, stored and reported as follows:
 
 - **What is accepted**: PDF, Word, Excel, PowerPoint, CSV, plain text and ZIP files, non-empty and at most 50 MB.
   An HTML page, a video or another type is refused, and nothing is stored.
-  A server's `application/octet-stream` is taken as the type that the link's file extension names.
-  A download of another or no stated type is taken as a PDF when it starts with the PDF signature.
-  A type that a server names its own way, such as `application/word` for a `.docx`, is taken as the type of the link's extension when the file starts with that format's signature.
-  A ZIP container behind a link without an extension is kept as a ZIP file.
+  A download's type is recognized by these rules:
+  - A server's `application/octet-stream` is taken as the type that the link's file extension names.
+  - A download of another or no stated type is taken as a PDF when it starts with the PDF signature.
+  - A server may name a type its own way, such as `application/word` for a `.docx`.
+    Such a type is taken as the type of the link's extension when the file starts with that format's signature.
+  - A ZIP container behind a link without an extension is kept as a ZIP file.
 - **Where it goes**: The broker writes it, readable by the owner only, under `~/.cache/zotero-browser/files`, or `serve --file-dir`.
   `--out DIR` moves it into an existing folder, adding a number instead of replacing a file of the same name.
 - **What is reported**: `file` with the path, name, size, SHA-256 and content type, all recorded by the broker, plus the link's `source` without its query string.

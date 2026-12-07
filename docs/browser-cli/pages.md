@@ -1,0 +1,103 @@
+# Working with pages and tabs
+
+PLANNED OVERVIEW pages.
+
+## Opening, showing and hiding tabs
+
+`zotero-browser open URL` and `zotero-browser save --url URL` create an inactive tab without focusing its window.
+`--foreground` opens the URL in the active tab instead, and `focus` brings a tab and its window to the front later.
+`--background` is still accepted and changes nothing, since it names the default.
+This uses a running browser with its existing session; it is not headless execution and does not launch a browser process.
+
+Use `zotero-browser focus --tab-id ID` explicitly when a retained tab needs user interaction, then resume saving with `--tab-id ID`.
+`zotero-browser hide --tab-id ID` minimizes the window holding that tab, for a browser kept out of sight between such interactions.
+The page stays loaded in the minimized window, so a later `focus` shows it as it was, including a challenge in progress.
+The result reports the window's `windowState`, and `ok: false` if the window did not minimize.
+Browsers can slow timers and rendering in minimized windows, which may delay detection on slow pages.
+
+## Closing tabs and windows
+
+`zotero-browser close --tab-id ID` closes that tab, and `--window` closes the whole window holding it, reporting how many tabs it had.
+Closing discards the page, including a challenge in progress, so close a retained tab only once its outcome is settled.
+Closing the browser's last window, or the last tab in it, quits the browser; the result arrives first with `browserClosing: true`, and the window closes after it.
+The broker then reports `connected: false`, and `zotero-browser launch` starts the profile again.
+The Connector does not automatically focus failed tabs, solve CAPTCHAs, or control third-party challenge extensions.
+Such extensions are optional browser-environment components; page readiness determines whether saving proceeds.
+
+```sh
+zotero-browser --json save --url https://doi.org/10.1002/pola.11083 --target L4 --close-on-success
+zotero-browser --json focus --tab-id 42
+zotero-browser --json save --tab-id 42 --target L4
+zotero-browser --json hide --tab-id 42
+zotero-browser --json close --tab-id 42
+```
+
+Use the actual target and tab IDs returned in your environment.
+Update the Connector and zotero-browser together to use these options; older Connectors may ignore unsupported request fields.
+
+## Reading publication pages
+
+`zotero-browser read --tab-id ID` reports bibliographic fields of an open tab's top frame, read from its DOM with the browser's session:
+
+- **`citation`**: Values of `citation_*`, `dc.identifier*` and `prism.doi` meta tags, by lower-case name.
+- **`doi`**: The first DOI found in `citation_doi`, `prism.doi` or `dc.identifier*`, or `null`.
+- **`pdf`**: The `citation_pdf_url`, or `null`.
+- **`supplementary`**: Links to other documents whose text or path uses words publishers give supplementary files, such as "Supporting Information", `-sup-0001-`, `suppl_file`, `suppdata` or `mmc1`.
+  Springer Nature's `_MOESM1_` file names, PLOS file DOIs ending in `.s001`, and MDPI's article path plus `/s1` also match, whatever the link text.
+  MDPI's path takes the volume form `/2073-4360/12/4/875/s1` or the DOI form `/article/10.3390/polym14132708/s1`.
+- **`challengeMarkers`**: Names of visible challenge widgets in the page, or of a Cloudflare interstitial: `cloudflare`, `recaptcha` or `hcaptcha`.
+
+Each returned URL keeps only its origin and path, as tab listings do, because query strings can carry publisher access tokens.
+`hasQuery: true` marks a URL that was shortened, which can then no longer be fetched as returned.
+A name keeps at most 50 values, the report at most 400 meta values and 50 links, and each text at most 300 characters; `truncated: true` says a limit was reached.
+
+The collector returns nothing else from the page: no body text, form values, storage or cookies.
+So a wrong tab ID, even of a mail or banking tab, exposes at most such meta tags and matching links.
+Supplementary candidates are a pattern match, not a verdict: a collapsed panel that loads its links on demand yields none.
+An unrelated link can also match, such as an author manuscript stored under the publisher's supplement path.
+Compare them with the page itself before concluding that a paper has no supplementary files.
+`read` neither waits for the page nor clicks anything; its `tab.state` says whether the page was still loading.
+A browser PDF viewer or a page the browser protects from extensions fails with an error.
+`read`, `find`, `fetch`, `hide` and `close` need a Connector from the same commit; an older one answers them with a generic "Browser save failed" error, although nothing was saved.
+
+## Searching page text
+
+`zotero-browser find --tab-id ID TEXT` counts a phrase in an open tab's text and returns short excerpts around it.
+It helps check whether a page mentions a supplementary item, such as "Movie S1", before concluding that the item is missing.
+It also returns the page's links whose text or path holds the phrase, which `fetch --find` can download.
+
+- **Matching**: The phrase is 2 to 100 characters, matched without regard to case or runs of whitespace, as a substring rather than a word.
+- **Scope**: The top frame's text, including collapsed panels and other hidden elements, but not scripts, styles, frames or shadow DOM.
+- **Result**: `count` up to 1000, and at most ten `excerpts` of about 80 characters on each side of a match; `truncated: true` says not every match has an excerpt.
+- **Links**: `links` holds at most ten links to other documents whose text or path holds the phrase, each with its text and its URL without the query string.
+  `linksTruncated: true` says the page has more, so a narrower phrase is needed to reach them.
+
+Unlike `read`, `find` returns page text, limited to the neighbourhood of the caller's phrase, and any link that holds the phrase.
+Use it on publication tabs; in a profile that also holds personal tabs, a wrong tab ID could reveal text around the phrase and such links.
+
+## Fetching supplementary files
+
+`zotero-browser fetch --tab-id ID --candidate N` downloads the file behind entry `N`, counted from 0, of the tab's `read` supplementary list.
+`--pdf` downloads the page's `citation_pdf_url` instead.
+With `--find TEXT`, `--candidate N` counts in the `links` that `find TEXT` returns for the tab, which reaches a file that the pattern of `read` does not know.
+The pattern therefore need not name every publisher: a file that `find` shows as a link can be fetched.
+The browser downloads it with its own cookies, as the Connector downloads PDFs, and then sends the whole file to the broker.
+Another site receives only the page's origin as referrer, as in Connector saves.
+
+- **What is accepted**: PDF, Word, Excel, PowerPoint, CSV, plain text and ZIP files, non-empty and at most 50 MB.
+  An HTML page, a video or another type is refused, and nothing is stored.
+  A server's `application/octet-stream` is taken as the type that the link's file extension names.
+  A download of another or no stated type is taken as a PDF when it starts with the PDF signature.
+  A type that a server names its own way, such as `application/word` for a `.docx`, is taken as the type of the link's extension when the file starts with that format's signature.
+  A ZIP container behind a link without an extension is kept as a ZIP file.
+- **Where it goes**: The broker writes it, readable by the owner only, under `~/.cache/zotero-browser/files`, or `serve --file-dir`.
+  `--out DIR` moves it into an existing folder, adding a number instead of replacing a file of the same name.
+- **What is reported**: `file` with the path, name, size, SHA-256 and content type, all recorded by the broker, plus the link's `source` without its query string.
+
+The caller names an entry of `read` or of `find` rather than a URL, so `fetch` downloads only what an open page links to.
+This narrows a mistake, not a token holder, who can open a page of its own that links anywhere; the token's signatures are what protect the bridge.
+Bot-protection fallbacks that open a window are not used; a refused download fails with its HTTP status.
+
+The file name comes from the link text when that is a file name, as on Wiley's download links, else from the URL.
+When neither gives one, the file is named `article.pdf` for `--pdf` and `supplementary` with the type's extension otherwise.
+The command neither attaches the file nor removes it; attach it with a library tool and delete it afterwards.

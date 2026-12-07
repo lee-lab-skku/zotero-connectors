@@ -7,7 +7,7 @@ Changes to the Connector that do not concern that connection are not made here; 
 ## Development setup
 
 Development starts from a build of the extension and an installed command.
-[Building](README.md#building) and [Installing, updating and reverting](docs/browser-cli.md#installing-updating-and-reverting) describe both, with the tools they need.
+[Building](README.md#building) and [Installing, updating and reverting](docs/browser-cli/setup.md#installing-updating-and-reverting) describe both, with the tools they need.
 The command needs Python 3.10 or later, and the integration check needs Puppeteer, which asks for Node.js 22.12 or later.
 These tasks come up while developing:
 
@@ -28,7 +28,7 @@ PYTHON=python3 node test/browserBridge.integration.mjs
 ```
 
 They are the contract tests, the broker and command tests, the build, and the integration check in headless Chromium.
-[Protocol and tests](docs/browser-cli.md#protocol-and-tests) says what each covers and what none of them exercises, such as the Firefox build.
+[Protocol and tests](docs/browser-cli/protocol.md#protocol-and-tests) says what each covers and what none of them exercises, such as the Firefox build.
 The CI workflow runs them on every push, followed by upstream's browser suite.
 None of them writes to a Zotero library.
 When a change needs a save into a real library, write to a collection set aside for trials rather than to a shared library.

@@ -1,0 +1,64 @@
+# Browser CLI transport and protocol
+
+PLANNED OVERVIEW protocol.
+
+## Transport scope
+
+This transport is disabled until paired.
+It polls an authenticated loopback broker and only supports opening, inspecting, reading, searching, focusing and closing publication tabs, downloading files they list, minimizing or closing their windows, listing tabs and targets, and invoking save.
+It neither exports cookies nor accepts arbitrary JavaScript commands.
+Reading, searching and challenge detection run fixed functions in the tab, described in [Reading publication pages](pages.md#reading-publication-pages) and [Searching page text](pages.md#searching-page-text).
+After the final Zotero target lookup, the Connector rechecks the current tab and detection state before invoking save.
+A challenge or loading state appearing during that lookup preserves the tab and starts no save.
+Tab listings omit URL query strings and fragments.
+Use a different port and token for each browser profile.
+Safari is not supported by this transport.
+
+While unpaired, the Connector does not poll; it waits for the pairing setting in extension storage to change.
+Only a CLI save waits for its receipt, while toolbar clicks and the context menu's save of several tabs start each save as upstream does.
+
+## Protocol and tests
+
+Protocol version 2 uses signed JSON over `127.0.0.1`.
+Each request carries an HMAC-SHA256 under the pairing token of its method, path, time, a fresh nonce and its body's SHA-256, never the token itself.
+The broker refuses a bad signature, a time more than two minutes off, or a repeated nonce, and signs each authenticated response over the request's nonce and the response body.
+The extension and the command act only on responses with that proof, so a process that takes over the port while the broker is down learns no token and can neither issue jobs nor fake results.
+A file upload is accepted only when its content matches the signed digest.
+The CLI submits `/jobs`, the extension claims work through `/poll` and acknowledges `/jobs/ID`.
+A poll signed after the claiming one closes a running job as never started, since the extension polls only while holding no unreported job.
+One broker pairs to one extension profile and serializes jobs.
+The extension setting `browserBridge` is stored in local extension storage with `enabled`, `port`, `token` and a stable `client` ID.
+Do not put pairing tokens in diagnostics.
+
+Run the lightweight contract tests with `node --test test/browserBridge.unit.cjs`.
+They also drive the Connector's polling loop against a fake broker and extension storage.
+That covers claiming and reporting a job, resending an unacknowledged result, worker and broker restarts, and replies without the broker's proof.
+It also covers a receipt the broker refuses and a job that reaches the deadline.
+The normal build and existing browser suite remain available through the repository's build and test commands.
+
+The broker and command tests run without a browser or a user's Zotero library:
+
+```sh
+PYTHONPATH=agent/src python3 -m unittest discover -s agent/tests
+```
+
+They exercise real loopback HTTP authentication, group-target request forwarding, single dispatch, result recovery, the connected state, token-file creation and batch pacing.
+They also check that a later poll closes a claim that never reached the Connector, while a late copy of an older poll does not.
+When a command, option or result field changes, update the Browser CLI documents and the [zotero-browser skill](../../agent/skills/zotero-browser/SKILL.md) in the same change.
+
+For the full browser transport test, build first; `PYTHON` selects the interpreter that runs the broker from `agent/src`:
+
+```sh
+PYTHON=/path/to/python3 node test/browserBridge.integration.mjs
+```
+
+This starts an isolated Chromium profile, a cookie-protected fixture publisher, a mock Zotero endpoint and the actual broker.
+It covers the Chromium build only; the Firefox build shares the bridge code but is not exercised by it.
+It runs the real translator and attachment pipeline, checks the uploaded bytes and repeat-save behavior, and verifies a PDF failure after metadata creation.
+It also checks empty translations, refused translator requests, translator fallback and the toolbar's unchanged behavior in those cases.
+It reports a failed Zotero lookup after a save opened its tab as an unknown outcome with its cause, and saves that tab on retry.
+It reads and searches a fixture page, fetches a cookie-bound supplementary file and refuses a landing page, holds a save on a challenge page found in the DOM, closes a tab and a window, and minimizes a window with `hide`.
+Headless Chromium does not restore a minimized window on `focus`, so that is not checked, and `launch` is covered only by the command tests.
+It does not write to your Zotero library.
+
+The CI workflow runs the contract tests, the broker and command tests and the integration check on every push, before the upstream browser suite.

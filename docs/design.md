@@ -52,7 +52,7 @@ The following choices keep separately installed copies working together:
 
 ## Division of responsibilities
 
-[Background tabs and responsibility boundaries](browser-cli.md#background-tabs-and-responsibility-boundaries) states what the Connector, the broker and the caller each own.
+[The Browser CLI's responsibilities](browser-cli.md#responsibilities) state what the Connector, the broker and the caller each own.
 The division follows where the information each task needs lives:
 
 - **Connector**: Translator detection, save sessions and receipts exist only inside the extension.
@@ -112,7 +112,7 @@ The separation has these reasons:
 - **Unattended work**: Agents open, save and close tabs there without disturbing a person's browsing.
 - **No competition**: The development extension and the official Connector must not run together in one profile, so each profile holds only one of them.
 
-Such a profile uses a data directory of its own, which [`zotero-browser launch`](browser-cli.md#launching-the-browser-profile) starts, and pairs with its own broker port and token.
+Such a profile uses a data directory of its own, which [`zotero-browser launch`](browser-cli/setup.md#launching-the-browser-profile) starts, and pairs with its own broker port and token.
 
 ### A minimized window rather than headless
 

@@ -1,6 +1,7 @@
 # Browser CLI transport and protocol
 
-PLANNED OVERVIEW protocol.
+This reference describes the Browser CLI's transport and protocol and what its tests cover, for developers who change the bridge, the command or the extension.
+It states what the transport allows, how requests and responses are signed, and which behaviors each test suite exercises.
 
 ## Transport scope
 

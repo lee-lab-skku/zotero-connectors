@@ -1,15 +1,46 @@
 # Saving through the Browser CLI
 
-PLANNED OVERVIEW saving.
+This reference covers saving publications through the Browser CLI, for agents and developers who call `zotero-browser save` and `batch`.
+It covers where a save goes, the checks before a save and the waits it uses, and the results, receipts and retries that follow.
+It also covers the tabs a save closes and batches of several papers.
 
-## Save target
+## Save target and destination
 
-`--target` is a guard: it requires that target to be selected in Zotero before starting the save.
-It does not silently change Zotero's destination.
-Omitting it uses the currently selected target, like clicking the toolbar button.
+A save goes to the library or collection selected in Zotero, and two options act on it:
 
-Connector `L`/`C` IDs are desktop tree IDs, not web API group IDs or item keys.
+- **`--target`**: A guard that requires that target to be selected in Zotero before starting the save.
+  It does not silently change Zotero's destination, and omitting it uses the currently selected target, like clicking the toolbar button.
+- **`--destination`**: A move of the finished save session to another library or collection.
+  It uses the Connector popup's native `updateSession` operation after saving and attachment processing finish.
+
+Both take Connector `L`/`C` IDs, which `zotero-browser targets` lists.
+They are desktop tree IDs, not web API group IDs, library IDs or item keys.
 Group saves use the same selected-target path as manual saves; no personal-library search is used to infer success.
+
+With `--destination`, the initial selected library must also allow file saving: the item is initially created there, then the same save session is moved to the requested library or collection, including its attachments.
+Zotero's visible selection changes.
+This is not an atomic save directly to the destination.
+
+In a batch, the papers that `--target` guards depend on `--destination`:
+
+- **With batch `--destination`**: `--target` guards only the first paper, since the move changes the selection itself.
+- **Without `--destination`**: `--target` guards every paper.
+
+A batch requires at least one of `--target` and `--destination`.
+
+Update zotero-browser, restart its broker and update the Connector together, then reload the extension.
+The CLI checks destination support before submitting a save.
+A confirmed result contains `destinationApplied: true` and `target` matching the requested destination.
+
+These rules apply around the move:
+
+- **Failed or uncertain move**: Movement failure/uncertainty preserves the session receipt and tab and stops the batch; inspect Zotero before retrying.
+- **Reused page session**: A reused page session cannot be moved to a different destination by this command.
+  The retained page popup may still show its original destination; inspect Zotero and the returned receipt instead of using that popup to retry or move it.
+- **Running save**: Avoid editing the save popup while the automatic save/move is running.
+- **PDF validation**: PDF validation still applies after movement; inspect the actual final-library item and PDF for correct content.
+
+The move uses native session identifiers, not a library search followed by a separate item move.
 
 ## Login and publisher checks
 
@@ -39,6 +70,30 @@ These rules apply to human verification, sign-ins and publisher challenges:
 - **Challenge after metadata**: A publisher can also challenge a PDF request after metadata is created; those results may contain a partial save receipt and require inspecting the Connector's visible prompt.
   Saving that tab again reopens its session without saving anything new, so delete the partial item, close the tab and save the URL again.
 - **Other profiles**: Do not treat one profile's failure as proof that another profile, with its own sign-ins, cannot download the paper.
+
+## Timing controls
+
+- **`zotero-browser batch --interval SECONDS`**: Controls the gap after one paper's result and before the next submission.
+  Default: 2 seconds; range: 0.5&ndash;60.
+  It does not control page loading or translator detection.
+  Individual `save` calls have no batch gap; callers pacing separate saves own their interval.
+- **`zotero-browser save|batch --ready-timeout SECONDS`**: Controls page readiness polling.
+  Default: 30 seconds; range: 0.5&ndash;120.
+  A PDF save waits for an actual translator or PDF even after an empty detection callback.
+  It proceeds immediately when ready.
+  `open` and `save --allow-no-pdf` do not require a publication translator.
+- **`--timeout SECONDS`**: Controls the CLI's wait for each job (default: 120).
+  Choose a value larger than the readiness budget with enough time for PDF downloads.
+  A client timeout does not cancel a running save; recover its job with `zotero-browser result`.
+
+For example: `zotero-browser --json batch URL1 URL2 --destination TARGET_ID --interval 5 --ready-timeout 60 --timeout 180`.
+These are per-invocation options, not persistent profile settings.
+Update the Connector and zotero-browser, then reload the Connector, for readiness waiting.
+
+If detection expires with no translator, the result is `state: loading`, `waitingFor: translator`, and no write starts.
+This may indicate slow detection or an unsupported page; it is not proof of a CAPTCHA or a need for human intervention.
+After the automatic pass, inspect retained tabs.
+Then resume the same tab once only if a concrete condition has changed, such as a newly detected translator.
 
 ## Results and retries
 
@@ -166,57 +221,3 @@ Ask the user to visit that tab directly while recovering the original result.
 A save that never settles ends for the bridge at the [job deadline](#results-and-retries) of 10 minutes.
 Do not combine a second independent batch with an unresolved first batch on the same broker.
 Update the Connector and zotero-browser together for batch preflight deferral.
-
-## Explicit save destination
-
-`zotero-browser save --url URL --destination TARGET_ID` and `zotero-browser batch URL1 URL2 --destination TARGET_ID` use the Connector popup's native `updateSession` operation after saving and attachment processing finish.
-Discover `L`/`C` desktop IDs with `zotero-browser targets`; these are not web API library IDs.
-
-The initial selected library must also allow file saving: the item is initially created there, then the same save session is moved to the requested library or collection, including its attachments.
-Zotero's visible selection changes.
-This is not an atomic save directly to the destination.
-
-`--target` remains an optional initial-selection guard, and the papers it guards depend on `--destination`:
-
-- **With batch `--destination`**: It guards only its first paper, since the operation changes selection itself.
-- **Without `--destination`**: It guards every paper.
-
-A batch requires at least one of these options.
-
-Update zotero-browser, restart its broker and update the Connector together, then reload the extension.
-The CLI checks destination support before submitting a save.
-A confirmed result contains `destinationApplied: true` and `target` matching the requested destination.
-
-These rules apply around the move:
-
-- **Failed or uncertain move**: Movement failure/uncertainty preserves the session receipt and tab and stops the batch; inspect Zotero before retrying.
-- **Reused page session**: A reused page session cannot be moved to a different destination by this command.
-  The retained page popup may still show its original destination; inspect Zotero and the returned receipt instead of using that popup to retry or move it.
-- **Running save**: Avoid editing the save popup while the automatic save/move is running.
-- **PDF validation**: PDF validation still applies after movement; inspect the actual final-library item and PDF for correct content.
-
-The move uses native session identifiers, not a library search followed by a separate item move.
-
-## Timing controls
-
-- **`zotero-browser batch --interval SECONDS`**: Controls the gap after one paper's result and before the next submission.
-  Default: 2 seconds; range: 0.5&ndash;60.
-  It does not control page loading or translator detection.
-  Individual `save` calls have no batch gap; callers pacing separate saves own their interval.
-- **`zotero-browser save|batch --ready-timeout SECONDS`**: Controls page readiness polling.
-  Default: 30 seconds; range: 0.5&ndash;120.
-  A PDF save waits for an actual translator or PDF even after an empty detection callback.
-  It proceeds immediately when ready.
-  `open` and `save --allow-no-pdf` do not require a publication translator.
-- **`--timeout SECONDS`**: Controls the CLI's wait for each job (default: 120).
-  Choose a value larger than the readiness budget with enough time for PDF downloads.
-  A client timeout does not cancel a running save; recover its job with `zotero-browser result`.
-
-For example: `zotero-browser --json batch URL1 URL2 --destination TARGET_ID --interval 5 --ready-timeout 60 --timeout 180`.
-These are per-invocation options, not persistent profile settings.
-Update the Connector and zotero-browser, then reload the Connector, for readiness waiting.
-
-If detection expires with no translator, the result is `state: loading`, `waitingFor: translator`, and no write starts.
-This may indicate slow detection or an unsupported page; it is not proof of a CAPTCHA or a need for human intervention.
-After the automatic pass, inspect retained tabs.
-Then resume the same tab once only if a concrete condition has changed, such as a newly detected translator.

@@ -24,7 +24,7 @@ Searching the library, checking for duplicates and editing items need a separate
 
 ## Getting started
 
-Setting up the connection takes these steps, which [Browser CLI](docs/browser-cli/setup.md#setup) describes in full:
+Setting up the connection takes these steps, which [First setup](docs/browser-cli/setup.md#first-setup) describes in full:
 
 1. Build the extension as [Building](#building) describes, and load it in a browser profile that can access the publications agents will work with.
    A profile set aside for agents is recommended, as [the design](docs/design.md#a-dedicated-profile-for-agents) explains.

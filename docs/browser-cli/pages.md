@@ -1,6 +1,8 @@
 # Working with pages and tabs
 
-PLANNED OVERVIEW pages.
+This reference covers the commands that work with publication pages and their tabs, for agents and developers.
+It covers opening, showing, hiding and closing tabs and windows, and reading, searching and fetching from a page.
+`read`, `find`, `fetch`, `hide` and `close` need a Connector from the same commit; an older one answers them with a generic "Browser save failed" error, although nothing was saved.
 
 ## Opening, showing and hiding tabs
 
@@ -34,7 +36,7 @@ zotero-browser --json close --tab-id 42
 ```
 
 Use the actual target and tab IDs returned in your environment.
-Update the Connector and zotero-browser together to use these options; older Connectors may ignore unsupported request fields.
+Update the Connector and zotero-browser together to use `--foreground`, `--close-on-success`, `focus`, `hide` and `close`; older Connectors may ignore unsupported request fields.
 
 ## Reading publication pages
 
@@ -63,7 +65,6 @@ Compare them with the page itself before concluding that a paper has no suppleme
 
 - **Page state**: `read` neither waits for the page nor clicks anything; its `tab.state` says whether the page was still loading.
 - **Protected pages**: A browser PDF viewer or a page the browser protects from extensions fails with an error.
-- **Connector version**: `read`, `find`, `fetch`, `hide` and `close` need a Connector from the same commit; an older one answers them with a generic "Browser save failed" error, although nothing was saved.
 
 ## Searching page text
 

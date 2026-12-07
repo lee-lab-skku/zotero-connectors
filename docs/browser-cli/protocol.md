@@ -14,6 +14,7 @@ It only supports these actions:
 - Minimizing or closing their windows
 - Listing tabs and targets
 - Invoking save
+- Reloading the Connector after a rebuild
 
 The transport neither exports cookies nor accepts arbitrary JavaScript commands.
 Reading, searching and challenge detection run fixed functions in the tab, described in [Reading publication pages](pages.md#reading-publication-pages) and [Searching page text](pages.md#searching-page-text).
@@ -30,6 +31,8 @@ Only a CLI save waits for its receipt, while toolbar clicks and the context menu
 ## Protocol and tests
 
 Protocol version 2 uses signed JSON over `127.0.0.1`.
+The broker and the command are in `agent/src/zotero_browser/`, and the extension's side is in `src/browserExt/browserBridge.js`.
+[The design](../design.md#packaging-and-compatibility) explains how the protocol version and capabilities keep separately installed copies compatible.
 Each request carries an HMAC-SHA256 under the pairing token of its method, path, time, a fresh nonce and its body's SHA-256, never the token itself.
 The broker refuses a request with any of these:
 
@@ -57,7 +60,7 @@ node --test test/browserBridge.unit.cjs
 They also drive the Connector's polling loop against a fake broker and extension storage.
 That covers claiming and reporting a job, resending an unacknowledged result, worker and broker restarts, and replies without the broker's proof.
 It also covers a receipt the broker refuses and a job that reaches the deadline.
-The normal build and existing browser suite remain available through the repository's build and test commands.
+The normal build and existing browser suite remain available through the repository's build and test commands, which [Contributing](../../CONTRIBUTING.md#checks) lists.
 
 The broker and command tests run without a browser or a user's Zotero library:
 

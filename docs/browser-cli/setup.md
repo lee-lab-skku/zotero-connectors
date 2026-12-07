@@ -10,6 +10,7 @@ A first setup builds and loads the extension, installs the command and pairs the
 1. Build the extension with `./build.sh -d` after the steps in the [build instructions](../../README.md#building).
 1. Start Zotero desktop and select the library or collection to save into.
 1. Load `build/manifestv3` as an unpacked extension in Chrome or Edge, or `build/firefox/manifest.json` in Firefox, in the browser profile that agents will use.
+   If that profile has the official Connector, disable it first, as [Installing, updating and reverting](#installing-updating-and-reverting) describes.
    Complete its first-use prompt.
    Ordinary released Connectors do not implement this protocol.
 1. Install the command from this checkout with `uv tool install ./agent`.
@@ -18,7 +19,9 @@ A first setup builds and loads the extension, installs the command and pairs the
    It listens only on `127.0.0.1:23120` and creates `~/.config/zotero-browser/bridge.token` if absent.
 1. Open Connector preferences &rarr; Advanced &rarr; Browser CLI.
    Enter the port and the contents of the token file, enable Browser CLI, and click Apply.
-1. Open the publication in the paired browser and run the commands below.
+1. Open a publication page in the paired browser and run the commands below, which save into the selected library or collection.
+   The first, `status`, must report `data.connected: true`.
+   If it does not, check that Browser CLI is enabled with the broker's port and token, and see the rules below on reaching the broker.
 
 ```sh
 zotero-browser --json status
@@ -50,6 +53,7 @@ These requirements apply to it:
   The Puppeteer test dependency asks for Node.js 22.12 or later, and `npm ci` warns on an older Node.js.
   When you will not run the integration check, which alone needs Puppeteer's browser, set `PUPPETEER_SKIP_DOWNLOAD=true`.
 - **One host**: Zotero desktop, the browser and `zotero-browser` must share `127.0.0.1`.
+  A Windows browser and a command in WSL share it only through WSL's localhost forwarding, as [First setup](#first-setup) describes.
   When the command runs in a container, over SSH or on another host, its loopback differs and this setup does not apply.
 - **Browser profile**: Load the extension in a profile that can access the publications agents work with.
   Set up its sign-ins, proxy or network access there.
@@ -72,10 +76,11 @@ The development extension and the official Connector have the same name and must
 To update, keep the extension and the command at the same commit:
 
 1. Resolve unfinished saves with `zotero-browser result` first, because restarting the broker discards its results.
+   Their job IDs come from the timeout errors and batch reports, since the broker does not list them.
 1. Pull the branch.
 1. Run `git submodule update --init`, `npm ci` and `./build.sh -d`.
 1. Reinstall the command with `uv tool install --force --reinstall ./agent`.
-1. Restart the broker.
+1. Restart the broker by stopping `zotero-browser serve` and starting it again.
 1. Reload the extension.
    Once a build with `reload` is loaded, `zotero-browser reload` reloads the next build; `targets` then lists the new capabilities.
    `zotero-browser reload` makes the Connector reload itself after reporting, which loads a rebuilt extension; restarting the browser can keep the old background code.

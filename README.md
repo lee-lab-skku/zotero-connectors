@@ -28,6 +28,7 @@ Setting up the connection takes these steps, which [First setup](docs/browser-cl
 
 1. Build the extension as [Building](#building) describes, and load it in a browser profile that can access the publications agents will work with.
    A profile set aside for agents is recommended, as [the design](docs/design.md#a-dedicated-profile-for-agents) explains.
+1. Start Zotero desktop, which receives the saves.
 1. Install the command with `uv tool install ./agent`, and start its broker with `zotero-browser serve`.
 1. Pair the Connector with the broker in its preferences, under Advanced, Browser CLI.
 1. Check the connection with `zotero-browser --json status`, which reports `data.connected: true` once the Connector polls the broker.
@@ -50,7 +51,7 @@ The extension is built from a checkout of the branch `feat-agent-cli` with these
 1. `git clone -b feat-agent-cli https://github.com/lee-lab-skku/zotero-connectors.git`
 1. `cd zotero-connectors`
 1. `git submodule update --init`
-1. `npm install`
+1. `npm ci`
 1. `./build.sh -d`
 
 The connectors are built in `build/`.

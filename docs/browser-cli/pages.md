@@ -48,7 +48,7 @@ Update the Connector and zotero-browser together to use `--foreground`, `--close
 - **`supplementary`**: Links to other documents whose text or path uses words publishers give supplementary files, such as "Supporting Information", `-sup-0001-`, `suppl_file`, `suppdata` or `mmc1`.
   Springer Nature's `_MOESM1_` file names, PLOS file DOIs ending in `.s001`, and MDPI's article path plus `/s1` also match, whatever the link text.
   MDPI's path takes the volume form `/2073-4360/12/4/875/s1` or the DOI form `/article/10.3390/polym14132708/s1`.
-- **`challengeMarkers`**: Names of visible challenge widgets in the page, or of a Cloudflare interstitial: `cloudflare`, `recaptcha` or `hcaptcha`.
+- **`challengeMarkers`**: Names of visible challenge widgets in the page, or of a Cloudflare interstitial: `cloudflare`, which also names a Turnstile widget, `recaptcha` or `hcaptcha`.
 
 Each returned URL keeps only its origin and path, as tab listings do, because query strings can carry publisher access tokens.
 `hasQuery: true` marks a URL that was shortened, which can then no longer be fetched as returned.
@@ -90,6 +90,9 @@ Use it on publication tabs; in a profile that also holds personal tabs, a wrong 
 With `--find TEXT`, `--candidate N` counts in the `links` that `find TEXT` returns for the tab, which reaches a file that the pattern of `read` does not know.
 The pattern therefore need not name every publisher: a file that `find` shows as a link can be fetched.
 
+`fetch` reads the page again and downloads the full link, so an entry with `hasQuery: true` can still be fetched.
+Its index therefore counts in the list as the page holds it when `fetch` runs.
+
 The browser downloads it with its own cookies, as the Connector downloads PDFs, and then sends the whole file to the broker.
 Another site receives only the page's origin as referrer, as in Connector saves.
 The downloaded file is accepted, stored and reported as follows:
@@ -112,4 +115,6 @@ Bot-protection fallbacks that open a window are not used; a refused download fai
 
 The file name comes from the link text when that is a file name, as on Wiley's download links, else from the URL.
 When neither gives one, the file is named `article.pdf` for `--pdf` and `supplementary` with the type's extension otherwise.
-The command neither attaches the file nor removes it; attach it with a library tool and delete it afterwards.
+The command neither attaches the file nor removes it.
+Attach it with a library tool, such as `zotero-cli attach`, to the item that the tool finds, and delete it afterwards.
+The Connector cannot attach a file to an existing item, as [the design](../design.md#reading-pages-through-the-browser) explains.

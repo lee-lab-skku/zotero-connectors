@@ -53,7 +53,7 @@ These pre-save states create no item:
 
 - **`state: needs_user_action`**: A title that is only a challenge page's own, such as "Just a moment..." or "Access Denied", or a Cloudflare interstitial in the page.
   Challenge words within a longer title, such as "CAPTCHA" or "security check", count only where no translator or PDF was detected.
-  So does a visible Turnstile, reCAPTCHA or hCaptcha widget, and an article about CAPTCHAs therefore saves normally.
+  A visible Turnstile, reCAPTCHA or hCaptcha widget likewise counts only where no translator or PDF was detected, so an article about CAPTCHAs saves normally.
   `tab.challengeMarkers` names the visible widgets, also when one sits beside a translator, as in a login form on an article page.
 - **`state: loading`**: Page detection did not finish within the wait.
   A tab whose first page had not loaded at all reports `url: null`.
@@ -140,12 +140,14 @@ On an existing tab, an exception outside the bridge's own instructions is report
 Both results carry the exception's name and message as `cause`, with URLs cut to origin and path and at most 300 characters.
 It is a hint for diagnosis rather than a stable value, and the whole exception stays in the Connector's error log in the browser.
 
-On timeout the CLI reports a job ID and leaves that job running:
+On timeout the CLI leaves the job running, and its error message names the job ID and the command that recovers it:
 
 ```sh
 zotero-browser --json result JOB_ID --timeout 180
 ```
 
+If the job is still running when that wait ends, `result` reports the same error again.
+The broker keeps no list of unfinished jobs, and `status` reports only how many it holds, so keep the job ID.
 Do not submit another save to recover a lost response.
 The broker claims jobs once; a disconnected or restarted extension does not replay an uncertain click.
 
@@ -201,13 +203,24 @@ The command saves sequentially in background tabs, with a default two-second int
 Confirmed saves close eligible request-created tabs using the same conservative cleanup rules as `save`.
 It never focuses tabs during the automatic pass.
 
-Completed challenge/loading results, detected multiple-item selectors, translations with no items and jobs the Connector never started are collected in `deferred`; terminal partial-save failures are collected in `failed`.
-After the pass, review the combined report and handle retained tabs together, using `focus` only when interaction is needed.
-Do not resubmit a partial save before checking its items and attachments.
-User-touched successful tabs remain open; the caller must not close them to force a completely empty success-tab list.
+The JSON envelope's `data` sorts the papers into these lists, and `stopped: true` marks a pass that ended early:
 
-The JSON envelope's `data` contains `completed`, `deferred`, `failed`, `unattempted` and `stopped`.
+- **`completed`**: Confirmed saves.
+- **`deferred`**: Completed challenge/loading results, detected multiple-item selectors, translations with no items and jobs the Connector never started.
+- **`failed`**: Errors, terminal partial-save failures and `translator_failed` results.
+- **`unattempted`**: The URLs that a stopped pass never submitted.
+
+Each entry of the first three lists gives the paper's URL with its `job_id` and `result`, or the `error` that ended it.
 Any incomplete batch returns `ok: false` and exit code 1 while preserving all outcomes.
+
+After the pass, review the combined report and handle retained tabs together, using `focus` only when interaction is needed:
+
+- **Several items**: A page with several items is deferred with `state: needs_user_action` before any save starts.
+  Save it alone with `save --tab-id ID` and `focus` the tab, so that the user picks its items in the Connector within the [job deadline](#results-and-retries).
+- **Partial saves**: Do not resubmit a partial save before checking its items and attachments.
+- **Unattempted papers**: Once the cause of the stop is resolved, check the `unattempted` URLs against the library again and submit them in a new batch.
+- **Successful tabs**: User-touched successful tabs remain open; the caller must not close them to force a completely empty success-tab list.
+
 Outcomes that stop the pass include these:
 
 - A timeout or unknown save outcome stops new submissions and retains the original job ID for `zotero-browser result`.
@@ -219,5 +232,5 @@ The broker serializes commands, so a still-running save holds back `focus`/`insp
 Ask the user to visit that tab directly while recovering the original result.
 
 A save that never settles ends for the bridge at the [job deadline](#results-and-retries) of 10 minutes.
-Do not combine a second independent batch with an unresolved first batch on the same broker.
-Update the Connector and zotero-browser together for batch preflight deferral.
+Do not start a second batch on the same broker until every job of the first has a settled result.
+A batch defers pages before saving them only with a Connector from the same commit as zotero-browser, so update the two together.

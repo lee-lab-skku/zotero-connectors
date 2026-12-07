@@ -11,7 +11,7 @@ Development starts from a build of the extension and an installed command.
 The command needs Python 3.10 or later, and the integration check needs Puppeteer, which asks for Node.js 22.12 or later.
 These tasks come up while developing:
 
-- **Rebuilding on change**: After `npm install` and `./build.sh -d`, run `gulp watch` from the repository root to rebuild as files change.
+- **Rebuilding on change**: After `npm ci` and `./build.sh -d`, run `gulp watch` from the repository root to rebuild as files change.
   Reload the extension in the browser by hand, or with `zotero-browser reload` once a build that supports it is loaded.
 - **SingleFile Core**: The generated bundles in `lib/SingleFile` are committed and copied into builds without rebuilding them.
   To regenerate them, run `npm run update-single-file -- <version>`, and omit `<version>` for the latest published version.

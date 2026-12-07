@@ -152,7 +152,8 @@ A save that may have reached Zotero is never repeated automatically, because a r
 
 ### Tab cleanup
 
-Only a background tab created by the request closes automatically, and only after a confirmed save.
+A save closes a tab automatically only when asked, with `--close-on-success` or in a batch.
+It then closes only a background tab that the request created, and only after a confirmed save.
 Other tabs stay, because they can hold a failed save to inspect, a challenge in progress, or a person's work.
 `close` closes a tab on request, once its outcome is settled.
 

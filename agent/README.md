@@ -1,7 +1,7 @@
 # zotero-browser
 
 `zotero-browser` is the command line and local broker for this Connector fork's Browser CLI bridge.
-It sends save jobs to a paired Connector, which runs the toolbar save in the user's browser, and returns the save receipts.
+It sends save jobs to a paired Connector, which runs the toolbar save in its browser profile, and returns the save receipts.
 This directory also holds the agent skill that teaches the commands.
 
 ## Contents

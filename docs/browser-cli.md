@@ -7,6 +7,8 @@ Files it receives with `fetch` are downloaded by the browser and handed over thr
 The extension changes live in this repository's sources, and the command, its broker and the agent skill live in [`agent/`](../agent/README.md).
 Agents follow the [zotero-browser skill](../agent/skills/zotero-browser/SKILL.md), which covers duplicate checks, retries and verification around these commands.
 
+[Design of the agent connection](design.md) explains the reasons behind this arrangement and its limits.
+
 ## Setup
 
 Build the extension with `./build.sh -d` after the steps in the [build instructions](../README.md#building).
@@ -23,7 +25,7 @@ To run this checkout without installing it, use `uv run --project agent zotero-b
 The extension and the command share the bridge protocol, so update and reload them together.
 
 1. Start Zotero desktop and select the library or collection to save into.
-1. Load the development Connector in Chrome, Edge or Firefox and complete its first-use prompt.
+1. Load the development Connector in the browser profile that agents will use, in Chrome, Edge or Firefox, and complete its first-use prompt.
 1. Run `zotero-browser serve` in a separate terminal.
    It listens only on `127.0.0.1:23120` and creates `~/.config/zotero-browser/bridge.token` if absent.
 1. Open Connector preferences → Advanced → Browser CLI.
@@ -57,21 +59,23 @@ A development install replaces the browser's Connector and adds a command, so it
 These requirements apply to it:
 
 - **Build tools**: `build.sh` runs under Bash and uses `rsync`, `jq`, Perl and `rsvg-convert` (`librsvg2-bin` on Debian and Ubuntu, `librsvg` on Homebrew).
-  `npm ci` needs Node.js 22.12 or later, the lower bound of the Puppeteer test dependency.
+  The Puppeteer test dependency asks for Node.js 22.12 or later, and `npm ci` warns on an older Node.js.
   Set `PUPPETEER_SKIP_DOWNLOAD=true` when you will not run the integration check, which alone needs Puppeteer's browser.
 - **One host**: Zotero desktop, the browser and `zotero-browser` must share `127.0.0.1`.
   When the command runs in a container, over SSH or on another host, its loopback differs and this setup does not apply.
-- **Browser profile**: Load the extension in the profile that has your usual logins, institutional network or proxy access.
-  A separate profile shares none of them, so its failures say nothing about your usual access.
+- **Browser profile**: Load the extension in a profile that can access the publications agents work with, and set up its sign-ins, proxy or network access there.
+  A profile set aside for agents is recommended, with people keeping the official Connector in their own profiles, as [the design](design.md#a-dedicated-profile-for-agents) explains.
+  A profile shares no logins with other profiles, so its failures say nothing about another profile's access.
 
-The development extension and the official Connector have the same name and must not run at the same time:
+The development extension and the official Connector have the same name and must not run in the same profile:
 
-- **Chrome and Edge**: Disable the official Connector rather than removing it, and tell the two apart by the loaded path and the Browser CLI preference.
+- **Chrome and Edge**: If the agents' profile already has the official Connector, disable it rather than removing it.
+  Tell the two apart by the loaded path and the Browser CLI preference.
   `./build.sh -d` gives the Chromium build a fixed key, so the extension has the ID `iglbjbeabopebgeagfmhjfllmohoifdd` wherever it is loaded from and keeps its storage and pairing.
   A build without `-d` has no key, and its ID follows its load path, so loading it from another path starts with empty storage.
   Pair such a build again and restart the broker, which accepts only the first extension client that polls it.
   Debug builds before this key had path-based IDs, so the first keyed build loads as a new extension: resolve unfinished saves first, then set its preferences and pairing again.
-- **Firefox**: The build keeps the official add-on ID `zotero@chnm.gmu.edu`, so it replaces the official Connector rather than running beside it.
+- **Firefox**: The build keeps the official add-on ID `zotero@chnm.gmu.edu`, so it replaces the official Connector in its profile rather than running beside it.
   A temporary add-on is removed when Firefox restarts.
   A permanent install in release Firefox needs a separately signed build with its own add-on ID, which this repository does not provide.
 
@@ -144,7 +148,7 @@ Complete any login or human-verification prompt in the paired browser, then retr
 The tool does not solve CAPTCHAs and does not import another browser profile's login session.
 A publisher can also challenge a PDF request after metadata is created; those results may contain a partial save receipt and require inspecting the Connector's visible prompt.
 Saving that tab again reopens its session without saving anything new, so delete the partial item, close the tab and save the URL again.
-Do not treat a fresh profile's failure as proof that your ordinary authenticated browser cannot download the paper.
+Do not treat one profile's failure as proof that another profile, with its own sign-ins, cannot download the paper.
 
 ## Reading publication pages
 

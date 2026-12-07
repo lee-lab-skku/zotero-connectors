@@ -1,11 +1,11 @@
 ---
 name: zotero-browser
-description: Save publications into Zotero through the user's own browser with a paired Zotero Connector fork and the `zotero-browser` command - open or reuse a publication tab, run the Connector's toolbar save with the browser's logins, translators and PDF download, batch new papers, move saves to a library or collection, and recover job results. Also reads a tab's citation metadata and supplementary-file links, downloads listed files, searches its text, and launches, hides or closes the browser profile's windows and tabs. Use when a paper or its PDF should be saved through the browser rather than fetched directly, or when `zotero-browser` reports bridge, pairing, CAPTCHA or receipt states.
+description: Save publications into Zotero through a browser profile with a paired Zotero Connector fork and the `zotero-browser` command - open or reuse a publication tab, run the Connector's toolbar save with the browser's logins, translators and PDF download, batch new papers, move saves to a library or collection, and recover job results. Also reads a tab's citation metadata and supplementary-file links, downloads listed files, searches its text, and launches, hides or closes the browser profile's windows and tabs. Use when a paper or its PDF should be saved through the browser rather than fetched directly, or when `zotero-browser` reports bridge, pairing, CAPTCHA or receipt states.
 ---
 
 # Saving to Zotero through the browser Connector
 
-This skill covers `zotero-browser`, which runs the paired Connector's toolbar save in the user's browser and reports what was stored.
+This skill covers `zotero-browser`, which runs the paired Connector's toolbar save in its browser profile and reports what was stored.
 It explains the bridge prerequisites, single and batch saves, page readiness and human verification, and save destinations.
 Searching the library, checking duplicates, reading attachments and editing items need a separate Zotero library tool, such as `zotero-cli`.
 For every option of a command, run `zotero-browser COMMAND --help`.
@@ -18,7 +18,7 @@ Use the library tool around each save as follows:
   Find the saved item, compare its DOI and title, and check that the main-text PDF is the requested paper.
 - **Identifiers**: Session IDs, `connectorItemID` and `connectorAttachmentID` in a receipt are not Zotero item keys.
 
-`zotero-browser` sends jobs through a local broker to a Connector that runs the save in the user's own browser.
+`zotero-browser` sends jobs through a local broker to a Connector that runs the save in its browser profile, with that profile's sign-ins.
 The CLI never sees the browser's cookies and does not download the PDF itself.
 The Connector opens tabs and closes them conservatively, and the broker carries jobs and keeps their results.
 You own duplicate checks, verification, retry limits, and deciding when to involve the user.
@@ -41,7 +41,7 @@ Confirm these prerequisites before dispatching any browser work:
 - **Options**: A non-default `--port` or `--token-file` must be passed to every related command.
 
 A missing command or connection is a setup blocker, not evidence that a paper is unavailable.
-Use the browser profile that has the required access, because a fresh profile has none of the user's logins.
+Use the paired profile with the sign-ins the work needs, because a fresh profile has none.
 `--url` opens a tab in the running browser but does not launch a browser; only `launch` does.
 
 ## Saving one paper

@@ -31,11 +31,15 @@ Confirm these prerequisites before dispatching any browser work:
   Ordinary released Connectors do not implement it.
   After the Connector is rebuilt, `zotero-browser --json reload` loads the new build; restarting the browser may not.
 - **Broker**: One `zotero-browser serve` process must be running.
-  Reuse it rather than starting a competing one, and do not restart it while a save is unresolved.
+  It belongs to the setup, which the user runs in a terminal or as a service, outside any agent session.
+  When none is running, report that as a setup blocker, and start one only when the user asks.
+  A broker started from an agent's session lasts only with that session's process, and a headless session may not end while it runs.
+  Reuse the running broker rather than starting a competing one, and do not restart it while a save is unresolved.
 - **Pairing**: The Connector is paired in its preferences under Advanced, Browser CLI, with the broker's port and token file contents.
   Never print the token.
 - **Connection**: `zotero-browser --json status` must report `data.connected: true`.
   If it does not, `zotero-browser --json launch` starts the profile configured in `~/.config/zotero-browser/launch.json` and waits for its Connector.
+  `launch` is the agent's own step for a running broker without its browser and does not start a broker.
   Broker and browser must reach the same loopback port.
   From WSL with a Windows browser, check this first, and run the broker and CLI on Windows if it fails.
 - **Options**: A non-default `--port` or `--token-file` must be passed to every related command.

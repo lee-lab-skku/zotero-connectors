@@ -17,6 +17,7 @@ A first setup builds and loads the extension, installs the command and pairs the
    It needs Python 3.10 or later and no third-party dependencies.
 1. Run `zotero-browser serve` in a separate terminal.
    It listens only on `127.0.0.1:23120` and creates `~/.config/zotero-browser/bridge.token` if absent.
+   Keep it running there or as a service, outside any agent session, as [the design](../design.md#division-of-responsibilities) explains.
 1. Open Connector preferences &rarr; Advanced &rarr; Browser CLI.
    Enter the port and the contents of the token file, enable Browser CLI, and click Apply.
 1. Open a publication page in the paired browser and run the commands below, which save into the selected library or collection.

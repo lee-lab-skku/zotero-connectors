@@ -60,6 +60,11 @@ The division follows where the information each task needs lives:
 - **Caller**: Duplicate checks, verification and retry limits need the library and the caller's policy.
   The command therefore never queries the library.
 
+The broker belongs to neither: it is part of the machine's setup, which a person runs in a terminal or as a service.
+It keeps job results only while it runs, and every agent session on the machine uses the same one.
+A broker started by an agent lasts only with that agent's session, and it can keep an unattended session from ending.
+An agent that finds no broker therefore reports a setup blocker, while starting the paired browser with `launch` is its own step.
+
 An earlier proposal left opening, focusing and closing tabs to an agent's own browser tools, keeping only the save in the fork.
 It was set aside for these reasons:
 

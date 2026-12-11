@@ -104,6 +104,11 @@ A profile that is already running is left alone, because starting Chromium again
 The result reports `started` and `connected`, and the command exits with status 1 when the Connector did not connect within `--wait` seconds (default 60).
 It needs the broker running and the Connector paired, as in [First setup](#first-setup).
 
+A profile that `launch` starts is minimized once its Connector connects, and the result then reports `minimized`.
+`--foreground` leaves its windows as they open, and a profile that was already running is left as it is.
+When the Connector could not minimize every window, `minimizeError` says why, and the command still succeeds, since the browser is usable.
+A Connector older than the command answers with such an error, so update the two together.
+
 The profile's location is read from `~/.config/zotero-browser/launch.json`, or the file given with `--config`, because it differs per user and machine:
 
 ```json

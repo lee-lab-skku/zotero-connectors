@@ -101,8 +101,10 @@ class Broker:
 
     def submit(self, data):
         action = data.get("action")
-        if action not in ("tabs", "targets", "reload", "open", "inspect", "read", "find", "fetch", "focus", "hide", "close", "save"):
+        if action not in ("tabs", "targets", "reload", "minimize", "open", "inspect", "read", "find", "fetch", "focus", "hide", "close", "save"):
             raise BridgeError("Unknown browser action")
+        if action == "minimize" and ("url" in data or "tab_id" in data):
+            raise BridgeError("minimize takes no URL or tab_id; it minimizes every window of the profile")
         if action in ("open", "inspect", "read", "find", "fetch", "focus", "hide", "close", "save"):
             url, tab = data.get("url"), data.get("tab_id")
             if (url is None) == (tab is None):

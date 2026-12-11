@@ -218,6 +218,22 @@ test('hide reports a window that stayed visible', async () => {
     assert.equal(result.ok,false);assert.equal(result.windowState,'normal');assert.match(result.error,/^Connector /);
 });
 
+test('minimize minimizes every window of the profile without a tab', async () => {
+    const c=backgroundContext();const states={1:'normal',2:'maximized'};
+    c.browser.windows={getAll:async options=>{c.windowQuery=options;return Object.keys(states).map(id=>({id:Number(id)}));},
+        update:async(id,options)=>{states[id]=options.state;},get:async id=>({id,state:states[id]})};
+    const result=await c.Zotero.BrowserBridge.execute({action:'minimize'});
+    assert.equal(result.ok,true);assert.equal(result.windows,2);assert.equal(result.error,undefined);
+    assert.equal(JSON.stringify(c.windowQuery),JSON.stringify({windowTypes:['normal']}));assert.deepEqual(states,{1:'minimized',2:'minimized'});assert.equal(c.calls.length,0);
+});
+
+test('minimize reports windows that stayed visible', async () => {
+    const c=backgroundContext();
+    c.browser.windows={getAll:async()=>[{id:1},{id:2}],update:async()=>{},get:async id=>({id,state:id===1?'minimized':'normal'})};
+    const result=await c.Zotero.BrowserBridge.execute({action:'minimize'});
+    assert.equal(result.ok,false);assert.equal(result.windows,2);assert.match(result.error,/^Connector could not minimize 1 of 2 windows/);
+});
+
 // A minimal document for the in-page functions, which normally run through scripting.executeScript.
 // Widgets are {token, width, height, badge}; text nodes are {value, script}.
 function fakeDocument({url='https://journal.example/doi/10.1002/adfm.202312345', meta=[], links=[], widgets=[], interstitial=false, text=[]}) {

@@ -11,7 +11,7 @@ It only supports these actions:
 
 - Opening, inspecting, reading, searching, focusing and closing publication tabs
 - Downloading files those tabs list
-- Minimizing or closing their windows
+- Minimizing or closing their windows, and minimizing every window of a profile that `launch` started
 - Listing tabs and targets
 - Invoking save
 - Reloading the Connector after a rebuild

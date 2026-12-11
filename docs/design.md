@@ -131,6 +131,11 @@ The profile runs in an ordinary window that `hide` minimizes and `focus` restore
 
 A minimized window keeps the page loaded, so `focus` shows it as it was, including a challenge in progress.
 
+`launch` minimizes a profile that it starts as soon as its Connector connects, so the agents' browser does not cover a person's work.
+A fresh window holds no publication tab yet, so the Connector minimizes every window of the profile rather than the window of one tab.
+A profile that was already running stays as it is, since a person may be at a challenge in one of its windows.
+The window can still show briefly, because the browser opens it before its Connector connects.
+
 ### Human verification
 
 The Connector holds a save when it detects a challenge, and a person completes the challenge in the same tab before the save resumes.

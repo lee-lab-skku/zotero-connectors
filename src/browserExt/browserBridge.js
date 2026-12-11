@@ -559,6 +559,18 @@ Zotero.BrowserBridge = new class {
 			return {ok: window.state === 'minimized', tab: this._tabStatus(tab), windowState: window.state,
 				...(window.state === 'minimized' ? {} : {error: 'Connector could not minimize the window holding this tab'})};
 		}
+		if (request.action === 'minimize') {
+			// launch hides a browser that it has just started, whose windows
+			// hold no publication tab yet, so this covers every window.
+			const windows = await browser.windows.getAll({windowTypes: ['normal']});
+			for (const window of windows) {
+				await browser.windows.update(window.id, {state: 'minimized'});
+			}
+			const states = await Promise.all(windows.map(window => browser.windows.get(window.id)));
+			const visible = states.filter(window => window.state !== 'minimized').length;
+			return {ok: visible === 0, windows: windows.length,
+				...(visible ? {error: `Connector could not minimize ${visible} of ${windows.length} windows`} : {})};
+		}
 		if (request.action === 'close') {
 			const tab = await this._getTab(request.tab_id);
 			if (!/^https?:/.test(tab.url)) throw new Error('Select an HTTP(S) publication tab');
@@ -618,7 +630,7 @@ Zotero.BrowserBridge = new class {
 		const target = selected.id ? `C${selected.id}` : `L${selected.libraryID}`;
 		if (request.action === 'targets') {
 			return { ok: true, selected: target, libraryID: selected.libraryID,
-				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout', 'hide', 'read', 'find', 'close', 'dom_challenge', 'fetch', 'reload'] };
+				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout', 'hide', 'minimize', 'read', 'find', 'close', 'dom_challenge', 'fetch', 'reload'] };
 		}
 		if (request.action !== 'save') throw new Error('Connector does not support this browser action; update and reload it');
 		if (request.target && request.target !== target) {

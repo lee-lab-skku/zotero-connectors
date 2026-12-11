@@ -3,7 +3,9 @@
 Where that profile lives differs per user and machine, so it comes from a JSON
 file beside the bridge token rather than from this package. A profile that is
 already running is left alone: starting Chromium again with the same data
-directory would only open another window in it.
+directory would only open another window in it. A profile that this command
+starts is minimized once its Connector connects, so the agents' browser does
+not stay in front of a person's work.
 """
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ from zotero_browser.bridge import BridgeError
 
 DEFAULT_LAUNCH_FILE = "~/.config/zotero-browser/launch.json"
 WINDOWS_PATH = re.compile(r"^[A-Za-z]:\\")
+MINIMIZE_TIMEOUT = 15
 
 
 def load_config(path: str) -> dict:
@@ -153,8 +156,31 @@ def start(config: dict, *, run=subprocess.run, popen=subprocess.Popen, proc=Path
     return True
 
 
-def launch(config: dict, client, wait: float, **start_options) -> dict:
-    """Start the profile if needed and wait until its Connector polls the broker."""
+def minimize(client) -> dict:
+    """Minimize every window of a profile that launch has just started.
+
+    A fresh window holds no publication tab yet, so the Connector minimizes
+    the profile's windows rather than the window of a tab. The browser stays
+    usable when this fails, for example with an older Connector, so the
+    failure is reported beside the launch result instead of failing it.
+    """
+    try:
+        outcome = client.run({"action": "minimize"}, MINIMIZE_TIMEOUT).get("result", {})
+    except BridgeError as error:
+        return {"minimized": False, "minimizeError": str(error)}
+    if outcome.get("ok") is True:
+        return {"minimized": True}
+    return {"minimized": False,
+            "minimizeError": outcome.get("error") or "Connector could not minimize the browser's windows"}
+
+
+def launch(config: dict, client, wait: float, *, foreground: bool = False, **start_options) -> dict:
+    """Start the profile if needed and wait until its Connector polls the broker.
+
+    A profile that this call started is then minimized unless foreground is
+    set. A profile that was already running is left as it is, since a person
+    may be at a challenge in one of its windows.
+    """
     started = start(config, **start_options)
     deadline = time.monotonic() + wait
     while True:
@@ -171,4 +197,6 @@ def launch(config: dict, client, wait: float, **start_options) -> dict:
     if not connected:
         result["error"] = ("Connector did not poll the broker in time; check that Browser CLI is enabled"
                            " and paired in this profile")
+    elif started and not foreground:
+        result.update(minimize(client))
     return result

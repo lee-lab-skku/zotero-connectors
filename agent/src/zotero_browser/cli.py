@@ -90,7 +90,7 @@ def run(args):
         return
     client = BridgeClient(token, args.port)
     if args.action == "launch":
-        result = launch(load_config(args.config), client, args.wait)
+        result = launch(load_config(args.config), client, args.wait, foreground=args.foreground)
         if not result["connected"]:
             _fail(args, result, result["error"], "browser_not_connected")
         _out(args, result)
@@ -175,6 +175,7 @@ def build_parser() -> argparse.ArgumentParser:
         if action == "launch":
             bp.add_argument("--config", default=DEFAULT_LAUNCH_FILE, help="JSON file naming the browser and its profile")
             bp.add_argument("--wait", type=float, default=60, help="Seconds to wait for the Connector to poll the broker (default 60)")
+            bp.add_argument("--foreground", action="store_true", help="Leave a newly started browser's windows as they open; by default they are minimized once the Connector connects")
         if action == "batch":
             bp.add_argument("urls", nargs="+", help="Distinct new-publication URLs, after caller duplicate checks")
             bp.add_argument("--target", help="Require this initial selection; without destination, guard every save")

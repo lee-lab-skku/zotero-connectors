@@ -211,6 +211,13 @@ class BrowserBridgeTests(unittest.TestCase):
                     broker.submit(request)
             self.assertEqual(broker.submit({"action": action, "tab_id": 4})["request"], {"action": action, "tab_id": 4})
 
+    def test_minimize_takes_no_tab(self):
+        broker = self.server.broker
+        for request in [{"action": "minimize", "tab_id": 4}, {"action": "minimize", "url": "https://example.org"}]:
+            with self.assertRaises(BridgeError):
+                broker.submit(request)
+        self.assertEqual(broker.submit({"action": "minimize"})["request"], {"action": "minimize"})
+
     def test_find_and_close_options(self):
         broker = self.server.broker
         for request in [{"action": "find", "tab_id": 1}, {"action": "find", "tab_id": 1, "text": " a "},
@@ -575,10 +582,46 @@ class BrowserLaunchTests(unittest.TestCase):
                 result = launch(config, client, 0, popen=lambda *a, **k: None, proc=Path("/nonexistent"))
                 self.assertEqual((result["started"], result["connected"]), (True, False))
                 client.request("/poll", {"client": "extension-one"})
-                result = launch(config, client, 0, popen=lambda *a, **k: None, proc=Path("/nonexistent"))
+                result = launch(config, client, 0, foreground=True, popen=lambda *a, **k: None, proc=Path("/nonexistent"))
                 self.assertEqual(result, {"started": True, "connected": True})
             finally:
                 server.shutdown()
                 server.server_close()
             down = launch(config, BridgeClient("t" * 40, server.server_port), 0, popen=lambda *a, **k: None, proc=Path("/nonexistent"))
             self.assertIsNone(down["connected"])
+
+    def test_launch_minimizes_only_a_profile_it_started(self):
+        class Client:
+            def __init__(self, outcome):
+                self.outcome, self.jobs = outcome, []
+
+            def request(self, path, data=None):
+                return {"connected": True}
+
+            def run(self, request, timeout=120):
+                self.jobs.append(request)
+                if isinstance(self.outcome, BridgeError):
+                    raise self.outcome
+                return {"state": "done", "result": self.outcome}
+
+        with tempfile.TemporaryDirectory() as bin_dir:
+            config = {"browser": self.fake_browser(bin_dir), "user_data_dir": "d", "profile_directory": None, "args": [], "windows": False}
+            started = {"popen": lambda *a, **k: None, "proc": Path("/nonexistent")}
+            client = Client({"ok": True, "windows": 1})
+            self.assertEqual(launch(config, client, 0, **started), {"started": True, "connected": True, "minimized": True})
+            self.assertEqual(client.jobs, [{"action": "minimize"}])
+            client = Client({"ok": True, "windows": 1})
+            self.assertEqual(launch(config, client, 0, foreground=True, **started), {"started": True, "connected": True})
+            self.assertEqual(client.jobs, [])
+            with tempfile.TemporaryDirectory() as proc:
+                running = Path(proc) / "1"
+                running.mkdir()
+                (running / "cmdline").write_bytes(f"{config['browser']}\0--user-data-dir=d\0".encode())
+                client = Client({"ok": True, "windows": 1})
+                self.assertEqual(launch(config, client, 0, popen=lambda *a, **k: self.fail("started"), proc=Path(proc)),
+                                 {"started": False, "connected": True})
+                self.assertEqual(client.jobs, [])
+            for outcome, error in [({"ok": False, "error": "Connector could not minimize 1 of 2 windows"}, "Connector could not minimize 1 of 2 windows"),
+                                   (BridgeError("Browser job x is queued"), "Browser job x is queued")]:
+                result = launch(config, Client(outcome), 0, **started)
+                self.assertEqual((result["connected"], result["minimized"], result["minimizeError"]), (True, False, error))

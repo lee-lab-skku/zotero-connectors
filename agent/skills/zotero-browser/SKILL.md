@@ -38,7 +38,7 @@ Confirm these prerequisites before dispatching any browser work:
 - **Pairing**: The Connector is paired in its preferences under Advanced, Browser CLI, with the broker's port and token file contents.
   Never print the token.
 - **Connection**: `zotero-browser --json status` must report `data.connected: true`.
-  If it does not, `zotero-browser --json launch` starts the profile configured in `~/.config/zotero-browser/launch.json` and waits for its Connector.
+  If it does not, `zotero-browser --json launch` starts the profile configured in `~/.config/zotero-browser/launch.json`, waits for its Connector, and then minimizes the new window unless `--foreground` is given.
   `launch` is the agent's own step for a running broker without its browser and does not start a broker.
   Broker and browser must reach the same loopback port.
   From WSL with a Windows browser, check this first, and run the broker and CLI on Windows if it fails.

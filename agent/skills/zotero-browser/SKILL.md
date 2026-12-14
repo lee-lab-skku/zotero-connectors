@@ -88,7 +88,7 @@ The flags and results behave as follows:
 - **Serialized jobs**: The broker runs one job at a time, so other commands wait behind a running save.
   Once that save has run about 15 seconds, `status` reports `connected: false` and new commands are refused until it ends.
   Ask the user to visit that tab directly meanwhile.
-  The Connector gives up waiting on a job after 10 minutes and reports `outcome_unknown`, though the save may still finish.
+  For saves, the Connector gives up waiting after 10 minutes and reports `outcome_unknown`, though the save may still finish.
 
 `open URL` and `save --url` open their tab in the background, without focusing the window.
 `--foreground` opens it in the active tab instead; to show a tab to the user later, use `focus`.
@@ -159,12 +159,13 @@ Use it to look for mentions such as "Movie S1" before judging that a supplementa
 Its `links` are the page's links whose text or path holds the phrase, which reaches files that `read` did not list.
 It matches substrings in the top frame only, and unlike `read` it returns page text, so use it on publication tabs only.
 
-To attach a supplementary document to an existing item, fetch it through the browser and attach it with the library tool:
+To download a file, use the paired browser with an updated broker and reloaded Connector.
+Check the publisher's description against `data.result.page.supplementary` or the links from `find`.
+The index is resolved again at download time, so verify the returned source and file before a separate attachment step.
 
 ```bash
 zotero-browser --json read --tab-id 42
 zotero-browser --json fetch --tab-id 42 --candidate 0
-zotero-cli attach ITEM_KEY --file PATH
 ```
 
 The steps come with these conditions:
@@ -175,10 +176,16 @@ The steps come with these conditions:
 - **Index document**: The main supplementary document often lists the other materials, such as the videos with their captions.
   Fetch it and compare its list with the candidates before judging the list complete, also when that document will not be attached.
   Check first that the item lacks this file, and that the candidate is supplementary material rather than, say, an author manuscript.
-- **Types**: Only documents and data files up to 50 MB are fetched; pages, videos and other types are refused.
-  Handle videos and other media by the library's own procedure.
-- **Afterwards**: `file.path` is the downloaded file; delete it once it is attached.
-  The file name follows the link, or is `article.pdf` for a nameless `--pdf` file, and `file.sha256` identifies the content.
+- **Formats** include archives, videos, source code and unfamiliar data even without a reliable media type.
+  The Connector rejects recognizable pages and common executables, but a successful transfer alone cannot establish safety.
+  Never execute or automatically unpack downloaded files.
+- **Large files** stream without a fixed size limit.
+  Check disk space and raise `--timeout` for slow transfers.
+  After a timeout use `result JOB_ID` to recover the broker's file, even if the original command specified `--out`.
+- **Attachment** depends on the request and the library's policy.
+  Leave unrequested videos alone and follow the library's procedure for requested ones.
+  For a verified document, use `zotero-cli attach ITEM_KEY --file PATH` with `data.result.file.path`.
+  Use `file.sha256` to compare contents and delete the local copy when finished.
 
 What you learn about one publisher's pages goes into publisher notes, kept in a store outside the repository that the tools never read.
 Read a host's note as a hint before working on its pages, and record what the next agent would otherwise rediscover, as [Publisher notes](references/publisher-notes.md) describes.

@@ -18,12 +18,15 @@ import math
 import os
 import re
 import secrets
+import shutil
+import tempfile
 import threading
 import time
 import uuid
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -31,11 +34,13 @@ PROTOCOL = 2
 CLOCK_SKEW = 120
 DEFAULT_PORT = 23120
 MAX_BODY = 1024 * 1024
-MAX_FILE = 50 * 1024 * 1024
+MAX_CHUNK = 1024 * 1024
+UPLOAD_IDLE = 180
+FETCH_CAPABILITY = "fetch_stream"
 JOB_LIMIT = 1000
 DEFAULT_FILE_DIR = "~/.cache/zotero-browser/files"
 # Fields the broker keeps for itself and does not show in a job.
-PRIVATE_FIELDS = ("read", "claimed_at")
+PRIVATE_FIELDS = ("read", "claimed_at", "upload", "receipt")
 NOT_STARTED = {"ok": False, "state": "not_started",
                "error": "The Connector asked for more work without taking up this job, so it never started it; submit it again"}
 
@@ -78,6 +83,60 @@ def response_proof(token: str, nonce: str, status: int, body: bytes) -> str:
     return _mac(token, "zotero-browser-response", nonce, status, _digest(body))
 
 
+def _safe_name(name):
+    # Names must also work without the job prefix after --out on Windows.
+    name = re.sub(r"[^\w.()+-]", "_", name, flags=re.ASCII).strip(".")
+    if len(name) > 120:
+        suffix = Path(name).suffix[:24]
+        name = (name[:120 - len(suffix)] + suffix).rstrip(".")
+    if name.startswith("-"):
+        name = "_" + name
+    if re.fullmatch(r"(?i:con|prn|aux|nul|com\d|lpt\d)", name.split(".")[0]):
+        name = "_" + name
+    return name or "download.bin"
+
+
+class Upload:
+    """One ordered transfer. Only finish() can give it a public file name."""
+
+    def __init__(self, folder):
+        self.stream = tempfile.NamedTemporaryFile(dir=folder, suffix=".part", delete=False, buffering=0)
+        self.path = Path(self.stream.name)
+        self.size = 0
+        self.digest = hashlib.sha256()
+        self.updated = time.monotonic()
+
+    def append(self, body):
+        if self.stream.write(body) != len(body):
+            raise BridgeError("Incomplete download write")
+        self.digest.update(body)
+        self.size += len(body)
+        self.updated = time.monotonic()
+        return {"size": self.size, "sha256": self.digest.hexdigest()}
+
+    def finish(self, job_id, result):
+        digest = self.digest.hexdigest()
+        if (type(result.get("size")) is not int or result["size"] != self.size
+                or result.get("sha256") != digest or not isinstance(result.get("name"), str)
+                or not isinstance(result.get("contentType"), str)):
+            raise BridgeError("Final download receipt does not match the verified upload")
+        name = _safe_name(result["name"])
+        target = self.path.with_name(f"{job_id[:8]}-{name}")
+        self.stream.close()
+        if self.path.stat().st_size != self.size:
+            raise BridgeError("Stored download length changed")
+        # Link only a complete file and never replace an existing download.
+        os.link(self.path, target)
+        return {"path": str(target), "name": name, "size": self.size, "sha256": digest,
+                "contentType": result["contentType"]}
+
+    def discard(self):
+        try:
+            self.stream.close()
+        finally:
+            self.path.unlink(missing_ok=True)
+
+
 class Broker:
     def __init__(self, file_dir=DEFAULT_FILE_DIR):
         self.file_dir = Path(file_dir).expanduser()
@@ -85,18 +144,22 @@ class Broker:
         self.id = str(uuid.uuid4())
         self.jobs: dict[str, dict] = {}
         self.client = None
+        self.fetch_stream = False
         self.last_seen = 0.0
-        self.nonces: dict[str, float] = {}
+        self.nonces: set[str] = set()
+        self.expiry = deque()
 
     def fresh_nonce(self, nonce):
         """Accept each request nonce once within the clock window."""
-        now = time.monotonic()
         with self.lock:
-            if len(self.nonces) > 10000:
-                self.nonces = {n: t for n, t in self.nonces.items() if t > now}
-            if nonce in self.nonces and self.nonces[nonce] > now:
+            # Chunk traffic can exceed 10,000 requests in one clock window.
+            now = time.monotonic()
+            while self.expiry and self.expiry[0][0] <= now:
+                self.nonces.remove(self.expiry.popleft()[1])
+            if nonce in self.nonces:
                 return False
-            self.nonces[nonce] = now + 2 * CLOCK_SKEW
+            self.nonces.add(nonce)
+            self.expiry.append((now + 2 * CLOCK_SKEW, nonce))
             return True
 
     def submit(self, data):
@@ -171,7 +234,7 @@ class Broker:
             self.jobs[job_id] = {"id": job_id, "state": "queued", "request": data}
             return self._view(self.jobs[job_id])
 
-    def poll(self, client, stamp=None):
+    def poll(self, client, stamp=None, fetch_stream=False):
         """Hand the Connector the next job, one at a time.
 
         stamp is the signed time of the poll request, in the Connector's whole
@@ -188,15 +251,22 @@ class Broker:
             if self.client and self.client != client:
                 raise BridgeError("Another Connector is paired with this broker; use a separate port/token")
             self.client, self.last_seen = client, time.monotonic()
+            self.fetch_stream = fetch_stream
             if stamp is not None:
                 for job in self.jobs.values():
                     if job["state"] == "running" and job.get("claimed_at") is not None and stamp > job["claimed_at"]:
-                        job.update(state="done", result=dict(NOT_STARTED))
+                        if "upload" in job:
+                            self._abort(job, "Connector stopped during the download")
+                        else:
+                            job.update(state="done", result=dict(NOT_STARTED))
             # Serialize browser actions, including while a save awaits human input.
             if any(j["state"] == "running" for j in self.jobs.values()):
                 return None
             for job in self.jobs.values():
                 if job["state"] == "queued":
+                    if job["request"]["action"] == "fetch" and not self.fetch_stream:
+                        self._abort(job, "Update and reload the Connector for streaming downloads")
+                        continue
                     job.update(state="running", claimed_at=stamp)
                     return self._view(job)
             return None
@@ -212,45 +282,64 @@ class Broker:
                 raise BridgeError("Unknown or unclaimed job")
             if not isinstance(result, dict) or type(result.get("ok")) is not bool:
                 raise BridgeError("Malformed Connector result")
-            if job["state"] == "done" and job["result"] != result and job["result"] != {**result, "file": job.get("file")}:
-                raise BridgeError("Conflicting result for completed job")
-            if job["request"].get("action") == "fetch" and result["ok"]:
-                # The file's place and digest come from the broker, not the extension.
-                if "file" in job:
-                    result = {**result, "file": job["file"]}
-                else:
-                    result = {**result, "ok": False, "error": "Connector reported a download but delivered no file"}
+            if job["state"] == "done":
+                if result != job.get("receipt", job["result"]):
+                    raise BridgeError("Conflicting result for completed job")
+                return self._view(job)
+            if job["request"]["action"] == "fetch":
+                # Preserve the original signed receipt for a lost acknowledgement.
+                job["receipt"] = result
+                result = {k: v for k, v in result.items() if k not in ("file", "name", "sha256")}
+                upload = job.pop("upload", None)
+                try:
+                    if result["ok"]:
+                        if not upload:
+                            raise BridgeError("Connector reported a download but delivered no file")
+                        result["file"] = upload.finish(job_id, job["receipt"])
+                except BridgeError as exc:
+                    result = {"ok": False, "error": str(exc)}
+                except OSError:
+                    result = {"ok": False, "error": "Broker could not finalize the download"}
+                finally:
+                    if upload:
+                        upload.discard()
             job.update(state="done", result=result)
             return self._view(job)
 
-    def store_file(self, job_id, client, content_type, name, stream, size, signed_digest):
-        """Write a fetch job's download to a private file, once."""
+    def _abort(self, job, message):
+        job.update(state="done", result={"ok": False, "error": message})
+        if upload := job.pop("upload", None):
+            upload.discard()
+
+    def expire_uploads(self, *, closing=False):
+        with self.lock:
+            for job in self.jobs.values():
+                upload = job.get("upload")
+                if upload and (closing or time.monotonic() - upload.updated > UPLOAD_IDLE):
+                    self._abort(job, "Download interrupted before completion")
+
+    def store_chunk(self, job_id, client, offset, body):
+        # The HTTP handler reads and authenticates a bounded chunk before
+        # taking this lock, so a stalled socket cannot block status or results.
         with self.lock:
             job = self.jobs.get(job_id)
-            if not job or client != self.client or job["state"] != "running" or job["request"].get("action") != "fetch":
+            if not job or client != self.client or job["state"] != "running" or job["request"]["action"] != "fetch":
                 raise BridgeError("Unknown or unclaimed fetch job")
-            if "file" in job:
-                raise BridgeError("This job already delivered its file")
-            if not 0 < size <= MAX_FILE:
-                raise BridgeError("File must be non-empty and at most 50 MB")
-            safe = re.sub(r"[^\w.()+-]", "_", name)[:120].lstrip(".") or "download"
-            self.file_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-            path = self.file_dir / f"{job_id[:8]}-{safe}"
-            digest, written = hashlib.sha256(), 0
-            with open(path, "xb", opener=lambda p, flags: os.open(p, flags, 0o600)) as out:
-                while written < size:
-                    chunk = stream.read(min(1 << 20, size - written))
-                    if not chunk:
-                        break
-                    out.write(chunk)
-                    digest.update(chunk)
-                    written += len(chunk)
-            if written != size or not hmac.compare_digest(digest.hexdigest(), signed_digest):
-                path.unlink()
-                raise BridgeError("File upload ended early or does not match its signed digest")
-            job["file"] = {"path": str(path), "name": safe, "size": size, "sha256": digest.hexdigest(),
-                           "contentType": content_type}
-            return dict(job["file"])
+            upload = job.get("upload")
+            if offset != (upload.size if upload else 0):
+                raise BridgeError("Unexpected download offset")
+            try:
+                if not upload:
+                    self.file_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+                if shutil.disk_usage(self.file_dir).free < len(body) + (16 << 20):
+                    raise BridgeError("Insufficient space for download")
+                if not upload:
+                    upload = job["upload"] = Upload(self.file_dir)
+                return upload.append(body)
+            except (OSError, BridgeError) as exc:
+                message = str(exc) if isinstance(exc, BridgeError) else "Broker could not write download"
+                self._abort(job, message)
+                raise BridgeError(message) from exc
 
     def get(self, job_id):
         with self.lock:
@@ -266,7 +355,7 @@ class Broker:
     def status(self):
         with self.lock:
             return {"protocol": PROTOCOL, "brokerID": self.id, "connected": bool(self.client and time.monotonic() - self.last_seen < 15),
-                    "jobs": len(self.jobs)}
+                    "jobs": len(self.jobs), "capabilities": [FETCH_CAPABILITY] if self.fetch_stream else []}
 
 
 def make_server(token: str, port: int = DEFAULT_PORT, file_dir: str = DEFAULT_FILE_DIR):
@@ -319,11 +408,16 @@ def make_server(token: str, port: int = DEFAULT_PORT, file_dir: str = DEFAULT_FI
                 return self.send_json(401, {"error": "Invalid or repeated bridge signature; pair with the token file"})
             signed_digest = self.headers["X-Bridge-Body-SHA256"]
             try:
-                if self.command == "PUT" and self.path.startswith("/files/"):
+                if self.command == "PUT":
+                    match = re.fullmatch(r"/files/([a-f0-9-]+)/([0-9]+)", self.path)
                     size = int(self.headers.get("Content-Length", "0"))
-                    name = unquote(self.headers.get("X-File-Name", "download"))
-                    result = broker.store_file(self.path[7:], self.headers.get("X-Bridge-Client"),
-                                               self.headers.get("Content-Type", ""), name, self.rfile, size, signed_digest)
+                    if not match or not 0 < size <= MAX_CHUNK:
+                        raise BridgeError("Expected a bounded file chunk and byte offset")
+                    self.connection.settimeout(30)
+                    body = self.rfile.read(size)
+                    if len(body) != size or not hmac.compare_digest(_digest(body), signed_digest):
+                        raise BridgeError("File chunk ended early or does not match its signed digest")
+                    result = broker.store_chunk(match[1], self.headers.get("X-Bridge-Client"), int(match[2]), body)
                     return self.send_json(200, result, nonce)
                 data, body = {}, b""
                 if self.command == "POST":
@@ -342,7 +436,8 @@ def make_server(token: str, port: int = DEFAULT_PORT, file_dir: str = DEFAULT_FI
                 elif self.command == "POST" and self.path == "/jobs":
                     result = broker.submit(data)
                 elif self.command == "POST" and self.path == "/poll":
-                    result = {"protocol": PROTOCOL, "brokerID": broker.id, "job": broker.poll(data.get("client"), self.stamp)}
+                    result = {"protocol": PROTOCOL, "brokerID": broker.id, "job": broker.poll(
+                        data.get("client"), self.stamp, data.get("fetch_stream") is True)}
                 elif self.command == "GET" and self.path.startswith("/jobs/"):
                     result = broker.get(self.path[6:])
                 elif self.command == "POST" and self.path.startswith("/jobs/"):
@@ -350,6 +445,8 @@ def make_server(token: str, port: int = DEFAULT_PORT, file_dir: str = DEFAULT_FI
                 else:
                     return self.send_json(404, {"error": "Unknown bridge endpoint"}, nonce)
                 self.send_json(200, result, nonce)
+            except OSError:
+                self.send_json(500, {"error": "Download interrupted"}, nonce)
             except (BridgeError, ValueError, TypeError) as exc:
                 self.send_json(400, {"error": str(exc)}, nonce)
 
@@ -357,7 +454,15 @@ def make_server(token: str, port: int = DEFAULT_PORT, file_dir: str = DEFAULT_FI
         do_POST = dispatch
         do_PUT = dispatch
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    class Server(ThreadingHTTPServer):
+        def service_actions(self):
+            broker.expire_uploads()
+
+        def server_close(self):
+            super().server_close()
+            broker.expire_uploads(closing=True)
+
+    server = Server(("127.0.0.1", port), Handler)
     server.daemon_threads = True
     server.broker = broker
     return server
@@ -391,8 +496,11 @@ class BridgeClient:
         return result
 
     def run(self, request, timeout=120):
-        if not self.request("/status")["connected"]:
+        status = self.request("/status")
+        if not status["connected"]:
             raise BridgeError("No paired Connector is polling. Enable Browser CLI in Connector preferences.")
+        if request["action"] == "fetch" and FETCH_CAPABILITY not in status.get("capabilities", []):
+            raise BridgeError("Streaming downloads require an updated broker and reloaded Connector")
         job = self.request("/jobs", request)
         return self.wait(job["id"], timeout)
 
@@ -410,6 +518,8 @@ class BridgeClient:
                         "error": "Destination was not confirmed; inspect saved items, then update the Connector and zotero-browser together before retrying"}
                 return job
             if time.monotonic() >= deadline:
+                if job["request"]["action"] == "fetch":
+                    raise BridgeError(f"Download {job_id} is {job['state']}; use zotero-browser result {job_id}")
                 raise BridgeError(f"Browser job {job_id} is {job['state']}; its save outcome is not yet known. "
                                   f"Use zotero-browser result {job_id}; do not submit another save.")
             time.sleep(0.25)

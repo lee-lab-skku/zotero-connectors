@@ -85,9 +85,16 @@ Each operation keeps what it returns narrow:
 - **`read`**: Citation meta tags and links that look like supplementary files, in a fixed format.
   URLs lose their query strings, which can carry publisher access tokens.
 - **`find`**: Text only around the caller's phrase, enough to check whether a page mentions an item such as "Movie S1".
-- **`fetch`**: An entry of the `read` or `find` list rather than a URL, so it downloads only what an open page links to.
-  It takes documents and data files up to 50 MB.
-  It leaves out videos, whose attachment usually needs a person's judgment and a procedure of its own.
+- **`fetch`** downloads the selected link from `read` or `find`, or the citation PDF, with the browser's session.
+  The caller checks that the publisher identifies the file as a supplement, even when another host serves it.
+  Research data, code and videos vary too widely for a format list, and publishers often omit or mislabel the media type.
+  The Connector checks for pages, errors and native executables and leaves the downloaded bytes inert.
+  Deciding whether to attach a file remains a separate step.
+
+Large supplements travel in bounded, signed chunks so the browser and broker need no whole-file buffer or fixed file size limit.
+The broker checks disk space and the next byte offset and acknowledges each chunk with the running SHA-256.
+Only a signed success receipt confirming the final length and digest turns the private partial file into a download.
+A progress timeout bounds stalls while allowing long transfers.
 
 The Connector cannot attach a file to an existing item.
 Zotero's connector server lets attachment requests reach only items of the same save session, so a library tool attaches what `fetch` downloads.

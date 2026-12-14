@@ -145,27 +145,133 @@ Zotero.BrowserBridge = new class {
 
 	FIND_LIMITS = {excerpts: 10, context: 80, count: 1000, links: 10, text: 300};
 
-	// Documents and data that supplementary lists offer. Videos are left out:
-	// whether to keep one is a separate decision, and they are often large.
-	FETCH_TYPES = {
-		'application/pdf': 'pdf', 'application/msword': 'doc', 'application/vnd.ms-excel': 'xls',
+	// Naming hints only. Research files frequently have no registered media type.
+	FILE_EXTENSIONS = {
+		'video/mp4': 'mp4', 'video/webm': 'webm', 'application/pdf': 'pdf', 'application/msword': 'doc', 'application/vnd.ms-excel': 'xls',
 		'application/vnd.ms-powerpoint': 'ppt', 'text/csv': 'csv', 'text/plain': 'txt',
 		'application/zip': 'zip', 'application/x-zip-compressed': 'zip',
 		'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
 		'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
 		'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx'
 	};
-	FETCH_MAX_BYTES = 50 * 1024 * 1024;
 
-	// A name for the file: the link text when it is a file name, as on Wiley's
-	// download links, else the last path segment, else the query's file name,
-	// else a name that says which kind of file it is.
-	_fileName(url, text, extension, fallback) {
-		const plain = /^[\w.()+-]+\.[A-Za-z0-9]{2,5}$/;
-		const candidates = [text, decodeURIComponent(url.pathname.split('/').pop() || '')];
-		for (const value of url.searchParams.values()) candidates.push(value.split('/').pop());
-		const found = candidates.find(name => plain.test(name || '') && name.toLowerCase().endsWith('.' + extension));
-		return found || `${fallback}.${extension}`;
+	_fileInfo(url, text, type, bytes, pdf) {
+		const head = new TextDecoder().decode(bytes.subarray(0, 8192)).replace(/\0/g, '').trimStart();
+		const isPDF = new TextDecoder().decode(bytes.subarray(0, 5)) === '%PDF-';
+		const zip = head.startsWith('PK\x03\x04');
+		const page = head.replace(/^(?:<\?xml[^>]*>\s*|<!--[\s\S]*?-->\s*)+/i, '');
+		if (/^<(?:!doctype\s+html|html|head|body|title|form|script|meta|div|h1|iframe|error)\b/i.test(page)
+				|| /^(?:access denied|unauthorized|forbidden|(?:please )?(?:sign|log) in|login required)\b/i.test(page)
+				|| /^(?:40[134]|50[023]) (?:error|not found|forbidden|bad gateway|service unavailable)\b/i.test(page)
+				|| /^\{\s*"(?:error|errors|error_description)"\s*:\s*["[{]/i.test(page)
+				|| (!isPDF && !zip && /^(text\/html|application\/xhtml\+xml|application\/problem\+json)$/.test(type))) {
+			throw new Error('Connector received a page or error response; check access in the browser');
+		}
+		if (pdf && !isPDF) throw new Error('Connector expected PDF content for the citation PDF');
+
+		// Never derive names from query parameters or redirects, which can carry credentials.
+		let path = url.pathname.split('/').pop();
+		try { path = decodeURIComponent(path); }
+		catch (_) {}
+		const names = [text, path].filter(name => name && !/[\\/:?#<>|*"\x00-\x1f]/.test(name)
+			&& /\.[a-z0-9]{1,20}$/i.test(name));
+		const magic = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+		const signature = bytes.length >= 4 ? magic.getUint32(0) : 0;
+		// Windows launchers, DOS/PE, ELF and Mach-O. Source files remain data.
+		if (names.some(name => /\.(exe|dll|msi|scr|com|lnk|url|desktop|hta|appref-ms|pif|cpl)$/i.test(name))
+				|| (bytes[0] === 0x4d && bytes[1] === 0x5a)
+				|| [0x7f454c46, 0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe].includes(signature)) {
+			throw new Error('Connector refused an executable, installer or shortcut');
+		}
+
+		const extension = names[0]?.split('.').pop().toLowerCase();
+		const byExtension = Object.keys(this.FILE_EXTENSIONS).find(key => this.FILE_EXTENSIONS[key] === extension);
+		if (isPDF) type = 'application/pdf';
+		else if (zip && !extension) type = 'application/zip';
+		else if (byExtension && (!type || type === 'application/octet-stream'
+				|| (zip && ['docx', 'xlsx', 'pptx'].includes(extension))
+				|| (signature === 0xd0cf11e0 && ['doc', 'xls', 'ppt'].includes(extension)))) {
+			type = byExtension;
+		}
+		const name = isPDF ? names.find(n => /\.pdf$/i.test(n)) : names[0];
+		const fallback = pdf ? 'article.pdf' : 'supplementary.' + (this.FILE_EXTENSIONS[type] || 'bin');
+		return {name: name || fallback, contentType: type || 'application/octet-stream'};
+	}
+
+	// Use the same cookie sources as attachment saves. Remove the header rule
+	// as soon as the response arrives, before the potentially long body read.
+	async _openDownload(url, tab, signal) {
+		const headers = await Zotero.ItemSaver._attachmentHeaders(url.href, tab);
+		if (Zotero.isManifestV3) await Zotero.HTTP._augmentCfCookie(url.href, {headers});
+		const page = new URL(tab.url);
+		const changes = [{name: 'Referer', value: page.origin === url.origin ? tab.url : page.origin + '/'}];
+		if (headers.Cookie) changes.push({name: 'Cookie', value: headers.Cookie});
+		const rule = await Zotero.WebRequestIntercept.replaceHeadersDNR(url.href, changes, true);
+		try {
+			return await fetch(url.href, {credentials: 'include', signal});
+		}
+		finally {
+			await Zotero.WebRequestIntercept.removeRuleDNR(rule);
+		}
+	}
+
+	// One chunk in flight. Its signed path binds it to this job and offset.
+	// A verified reply acknowledges the running digest at exactly that length.
+	async _uploadChunk(jobId, offset, bytes) {
+		const config = this._config;
+		const ack = await this._send(config, 'PUT', '/files/' + jobId + '/' + offset, bytes,
+			{'Content-Type': 'application/octet-stream', 'X-Bridge-Client': config.client}, 60000);
+		if (ack.size !== offset + bytes.length || !/^[a-f0-9]{64}$/.test(ack.sha256)) {
+			throw new Error('Connector received an invalid chunk acknowledgement');
+		}
+		return {size: ack.size, sha256: ack.sha256};
+	}
+
+	// Coalesce small network reads for loopback throughput, but flush slow
+	// responses periodically once enough bytes have arrived for inspection.
+	async *_downloadChunks(reader) {
+		const buffer = new Uint8Array(1024 * 1024);
+		let used = 0, last = Date.now();
+		while (true) {
+			const {done, value} = await reader.read();
+			if (done) break;
+			let pos = 0;
+			while (pos < value.length) {
+				const count = Math.min(buffer.length - used, value.length - pos);
+				buffer.set(value.subarray(pos, pos + count), used);
+				used += count;
+				pos += count;
+				if (used === buffer.length || (used >= 8192 && Date.now() - last > 5000)) {
+					yield buffer.subarray(0, used);
+					used = 0;
+					last = Date.now();
+				}
+			}
+		}
+		if (used) yield buffer.subarray(0, used);
+	}
+
+	async _streamDownload(response, url, text, pdf, context) {
+		if (!response.ok || response.status === 206 || response.headers.has('Content-Range')) {
+			throw new Error('Connector could not download this file (HTTP ' + response.status + ')');
+		}
+		if (!response.body) throw new Error('Connector received an empty file');
+		const media = (response.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
+		const type = /^[\w.+-]+\/[\w.+-]+$/.test(media) ? media : '';
+		const length = response.headers.get('Content-Length');
+		let info, ack = {size: 0};
+		for await (const bytes of this._downloadChunks(response.body.getReader())) {
+			info ??= this._fileInfo(url, text, type, bytes, pdf);
+			context.controller.signal.throwIfAborted();
+			ack = await this._uploadChunk(context.jobId, ack.size, bytes);
+			context.controller.signal.throwIfAborted();
+			context.progress();
+		}
+		if (!ack.size) throw new Error('Connector received an empty file');
+		if (length !== null && !response.headers.has('Content-Encoding') && Number(length) !== ack.size) {
+			throw new Error('Connector received an incomplete file');
+		}
+		return {...info, ...ack};
 	}
 
 	// Downloads one link that read or find reported, with the browser's cookies,
@@ -195,64 +301,17 @@ Zotero.BrowserBridge = new class {
 			throw new Error('Connector found no such file on this page; read or find again and pick a listed candidate');
 		}
 		const url = new URL(href);
-		// As upstream does, another site gets only the page's origin as referrer,
-		// since the tab's query string can carry an access token.
-		const page = new URL(tab.url);
-		const attachment = {url: href, referrer: page.origin === url.origin ? tab.url : page.origin + '/'};
-		let data;
+		if (url.username || url.password) throw new Error('Connector refused a URL with embedded credentials');
 		try {
-			// Bot-protection bypass can open a window, which a hidden profile must not.
-			data = await Zotero.ItemSaver._fetchAttachment(attachment, tab, false);
+			const response = await this._openDownload(url, tab, context.controller.signal);
+			const file = await this._streamDownload(response, url, text, request.pdf, context);
+			return {ok: true, tab: this._tabStatus(tab), source: this._safeURL(href), ...file};
 		}
 		catch (error) {
-			const status = /HTTP status (\d+)/.exec(error?.message || '')?.[1];
-			throw new Error(`Connector could not download this file${status ? ` (HTTP ${status})` : ''}; inspect the tab in the browser`);
+			// Never forward a network exception containing a signed URL or response body.
+			if (error?.message?.startsWith('Connector ')) throw error;
+			throw new Error('Connector could not complete the download; check access, disk space and the broker');
 		}
-		const size = data?.byteLength || 0;
-		let contentType = String(attachment.mimeType || '').split(';')[0].trim().toLowerCase();
-		const extension = /\.([A-Za-z0-9]{2,5})$/.exec(text)?.[1]?.toLowerCase()
-			|| /\.([A-Za-z0-9]{2,5})$/.exec(url.pathname)?.[1]?.toLowerCase();
-		if (contentType === 'application/octet-stream') {
-			contentType = Object.keys(this.FETCH_TYPES).find(type => this.FETCH_TYPES[type] === extension) || contentType;
-		}
-		// Some publishers send a PDF as a nameless download from a URL without an
-		// extension, as MDPI's "/pdf" does. Its first bytes still say what it is.
-		// Others name a type of their own, as Elsevier's "application/word" for a
-		// .docx. Then the link's extension counts when the first bytes are those
-		// of its format, which a page or a video under that name would not have.
-		if (!this.FETCH_TYPES[contentType] && size >= 8) {
-			const head = [...new Uint8Array(data, 0, 8)].map(b => b.toString(16).padStart(2, '0')).join('');
-			const format = head.startsWith('255044462d') ? 'pdf'
-				: head.startsWith('504b0304') ? 'zip' : head === 'd0cf11e0a1b11ae1' ? 'ole' : null;
-			const byFormat = {zip: ['docx', 'xlsx', 'pptx', 'zip'], ole: ['doc', 'xls', 'ppt']};
-			if (format === 'pdf') {
-				contentType = 'application/pdf';
-			}
-			else if (byFormat[format]?.includes(extension)) {
-				contentType = Object.keys(this.FETCH_TYPES).find(type => this.FETCH_TYPES[type] === extension);
-			}
-			// A ZIP container from a link without an extension, as MDPI's "/s1", is
-			// kept as the archive it is, whatever format it may hold.
-			else if (format === 'zip' && !extension) {
-				contentType = 'application/zip';
-			}
-		}
-		if (!this.FETCH_TYPES[contentType]) {
-			throw new Error(`Connector downloaded ${contentType || 'an unknown type'}, not a document or data file; inspect the link in the browser`);
-		}
-		if (!size || size > this.FETCH_MAX_BYTES) {
-			throw new Error(`Connector refused a file of ${size} bytes; files must be non-empty and at most ${this.FETCH_MAX_BYTES} bytes`);
-		}
-		const fileName = this._fileName(url, text, this.FETCH_TYPES[contentType], request.pdf ? 'article' : 'supplementary');
-		const config = this._config;
-		try {
-			await this._send(config, 'PUT', `/files/${context.jobId}`, new Uint8Array(data),
-				{'Content-Type': contentType, 'X-Bridge-Client': config.client, 'X-File-Name': encodeURIComponent(fileName)}, 60000);
-		}
-		catch (error) {
-			throw new Error(`Connector could not hand the file to the broker (${error.message})`);
-		}
-		return {ok: true, tab: this._tabStatus(tab), source: this._safeURL(href), contentType, size};
 	}
 
 	// Shortens URLs written inside returned text, such as link text that is its
@@ -327,7 +386,7 @@ Zotero.BrowserBridge = new class {
 		const signature = await this._hmac(config.token,
 			['zotero-browser-request', method, path, stamp, nonce, digest].join('\n'));
 		const response = await fetch(`http://127.0.0.1:${config.port}${path}`, {
-			method, body: method === 'GET' ? undefined : body, signal: AbortSignal.timeout(timeout),
+			method, redirect: 'error', credentials: 'omit', body: method === 'GET' ? undefined : body, signal: AbortSignal.timeout(timeout),
 			headers: {...headers, 'Authorization': `Bridge ${signature}`, 'X-Bridge-Time': stamp,
 				'X-Bridge-Nonce': nonce, 'X-Bridge-Body-SHA256': digest}
 		});
@@ -464,7 +523,8 @@ Zotero.BrowserBridge = new class {
 		}
 	}
 
-	// How long the Connector waits for one job. The broker hands out the next
+	// Fetch resets its own idle timer after each upload acknowledgement.
+	// Other jobs have a fixed deadline. The broker hands out the next
 	// job only after this one's result, so a save that never settles, such as
 	// a message the page never answers, would otherwise hold every later job.
 	// It is generous because a save can wait for publisher retries or for the
@@ -478,6 +538,16 @@ Zotero.BrowserBridge = new class {
 		browser.tabs.onActivated.addListener(onActivated);
 		let timer;
 		const deadline = new Promise((_, reject) => {
+			if (request.action === 'fetch') {
+				Zotero.Connector_Browser.setKeepServiceWorkerAlive(true);
+				context.controller = new AbortController();
+				context.progress = () => {
+					clearTimeout(timer);
+					timer = setTimeout(() => reject(new Error('Connector stopped a stalled download')), 120000);
+				};
+				context.progress();
+				return;
+			}
 			timer = setTimeout(() => reject(Object.assign(new Error('job deadline'), {code: 'job_deadline'})), this.JOB_DEADLINE);
 		});
 		try {
@@ -523,6 +593,10 @@ Zotero.BrowserBridge = new class {
 		}
 		finally {
 			clearTimeout(timer);
+			if (context.controller) {
+				context.controller.abort();
+				Zotero.Connector_Browser.setKeepServiceWorkerAlive(false);
+			}
 			browser.tabs.onActivated.removeListener(onActivated);
 		}
 	}
@@ -630,7 +704,7 @@ Zotero.BrowserBridge = new class {
 		const target = selected.id ? `C${selected.id}` : `L${selected.libraryID}`;
 		if (request.action === 'targets') {
 			return { ok: true, selected: target, libraryID: selected.libraryID,
-				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout', 'hide', 'minimize', 'read', 'find', 'close', 'dom_challenge', 'fetch', 'reload'] };
+				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout', 'hide', 'minimize', 'read', 'find', 'close', 'dom_challenge', 'fetch', 'fetch_stream', 'reload'] };
 		}
 		if (request.action !== 'save') throw new Error('Connector does not support this browser action; update and reload it');
 		if (request.target && request.target !== target) {
@@ -816,12 +890,15 @@ Zotero.BrowserBridge = new class {
 						if (accepted) await this._runAfterReport(pending.id);
 					}
 					this._config = config;
-					const response = await this.request(config, '/poll', { client: config.client });
+					const response = await this.request(config, '/poll', { client: config.client, fetch_stream: true });
 					if (response.protocol !== 2) throw new Error('Unsupported bridge protocol');
 					if (response.job) {
 						pending = { id: response.job.id, brokerID: response.brokerID };
 						await browser.storage.local.set({ browserBridgePending: pending });
 						try {
+							if (response.job.request.action === 'fetch' && !status.capabilities?.includes('fetch_stream')) {
+								throw new Error('Connector needs an updated broker for streaming downloads');
+							}
 							pending.result = await this.execute(response.job.request, response.job.id);
 						}
 						catch (error) {

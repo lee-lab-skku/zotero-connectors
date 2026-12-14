@@ -201,19 +201,19 @@ Zotero.ItemSaver._createServerAttachmentItem = async function(attachment) {
 	return response.success[0];
 },
 
-Zotero.ItemSaver._fetchAttachment = async function(attachment, tab, attemptBotProtectionBypass=true) {
-	let options = { responseType: "arraybuffer", timeout: 60000, successCodes: false };
+// Both toolbar downloads and Browser CLI streams need the tab's partitioned cookies.
+Zotero.ItemSaver._attachmentHeaders = async function(url, tab) {
 	let cookies;
 	try {
 		cookies = await Zotero.Connector_Browser.getAllCookies({
-			url: attachment.url,
+			url,
 			partitionKey: {},
 		}, tab);
 	} catch (e) {
 		// Unavailable with Chrome 118 and below. Last supported version on Win 7/8 is Chrome 109.
-		Zotero.debug(`Error getting cookies for ${attachment.url} with partitionKey.`);
+		Zotero.debug(`Error getting cookies with partitionKey.`);
 		cookies = await Zotero.Connector_Browser.getAllCookies({
-			url: attachment.url,
+			url,
 		}, tab);
 	}
 	// Browsers send cookies already, but Chrome currently ignores those with partitionKey.
@@ -225,9 +225,12 @@ Zotero.ItemSaver._fetchAttachment = async function(attachment, tab, attemptBotPr
 		if (cookie.partitionKey) return true;
 		if (Zotero.isFirefox && cookie.firstPartyDomain) return true;
 	});
-	options.headers = {
-		"Cookie": cookies.map(cookie => `${cookie.name}=${cookie.value}`).join('; ')
-	}
+	return {"Cookie": cookies.map(cookie => `${cookie.name}=${cookie.value}`).join('; ')};
+};
+
+Zotero.ItemSaver._fetchAttachment = async function(attachment, tab, attemptBotProtectionBypass=true) {
+	let options = { responseType: "arraybuffer", timeout: 60000, successCodes: false };
+	options.headers = await this._attachmentHeaders(attachment.url, tab);
 	options.referrer = attachment.referrer;
 
 	// Bot bypass is not supported in Safari (cannot intercept file download popup)

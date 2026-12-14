@@ -8,10 +8,9 @@ import threading
 import unittest
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-from zotero_browser.bridge import BridgeClient, BridgeError, make_server, read_token, sign_request
+from zotero_browser.bridge import BridgeClient, BridgeError, make_server, read_token, sign_request, _safe_name
 from zotero_browser.cli import _move
 from zotero_browser.launch import launch, load_config, start, windows_script
 
@@ -237,11 +236,17 @@ class BrowserBridgeTests(unittest.TestCase):
                 broker.submit(request)
         self.assertIs(broker.submit({"action": "close", "tab_id": 2, "window": True})["request"]["window"], True)
 
-    def put_file(self, job_id, data, client="extension-one", name="paper-sup-0001.pdf", length=None, signed=None):
-        _, headers = sign_request("t" * 40, "PUT", f"/files/{job_id}", data if signed is None else signed)
-        request = Request(f"{self.client.base}/files/{job_id}", data=data, method="PUT", headers={
-            **headers, "Content-Type": "application/pdf", "X-Bridge-Client": client,
-            "X-File-Name": quote(name), "Content-Length": str(len(data) if length is None else length)})
+    def claim_fetch(self):
+        job = self.client.request("/jobs", {"action": "fetch", "tab_id": 3, "candidate": 0})
+        poll = self.client.request("/poll", {"client": "extension-one", "fetch_stream": True})
+        self.assertEqual(poll["job"]["id"], job["id"])
+        return job["id"]
+
+    def put_chunk(self, job_id, data, offset=0, client="extension-one", length=None, signed=None):
+        path = f"/files/{job_id}/{offset}"
+        _, headers = sign_request("t" * 40, "PUT", path, data if signed is None else signed)
+        request = Request(self.client.base + path, data=data, method="PUT", headers={
+            **headers, "X-Bridge-Client": client, "Content-Length": str(len(data) if length is None else length)})
         with urlopen(request) as response:
             return json.load(response)
 
@@ -296,36 +301,105 @@ class BrowserBridgeTests(unittest.TestCase):
         self.assertEqual(broker.submit({"action": "reload"})["request"], {"action": "reload"})
 
     def test_fetched_file_is_stored_privately_and_reported_by_the_broker(self):
-        self.client.request("/poll", {"client": "extension-one"})
-        job = self.client.request("/jobs", {"action": "fetch", "tab_id": 3, "candidate": 0})
-        self.client.request("/poll", {"client": "extension-one"})
-        with self.assertRaises(HTTPError):
-            self.put_file(job["id"], b"%PDF-1.4", client="someone-else")
-        with self.assertRaises(HTTPError):
-            self.put_file(job["id"], b"x", length=50 * 1024 * 1024 + 1)
-        with self.assertRaises(HTTPError):
-            self.put_file(job["id"], b"%PDF-1.4 swapped", signed=b"%PDF-1.4 signed")
+        job = self.claim_fetch()
+        for options in [{"client": "someone-else"}, {"length": 1024 * 1024 + 1}, {"signed": b"y"}, {"offset": 2}]:
+            with self.assertRaises(HTTPError):
+                self.put_chunk(job, b"x", **options)
         self.assertEqual(list(Path(self.files.name).iterdir()), [])
-        stored = self.put_file(job["id"], b"%PDF-1.4 fixture", name="../../evil name.pdf")
+        first = self.put_chunk(job, b"%PDF-1.4")
+        partial, = Path(self.files.name).iterdir()
+        self.assertEqual(partial.suffix, ".part")
+        self.assertEqual(partial.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("upload", self.client.request("/jobs/" + job))
+        with self.assertRaises(HTTPError):
+            self.put_chunk(job, b"x")
+        ack = self.put_chunk(job, b" fixture", first["size"])
+        self.assertEqual(ack["sha256"], hashlib.sha256(b"%PDF-1.4 fixture").hexdigest())
+        receipt = {"client": "extension-one", "result": {"ok": True, **ack, "name": "../../evil name.pdf",
+                   "contentType": "application/pdf", "file": {"path": "/etc/passwd"}}}
+        result = self.client.request("/jobs/" + job, receipt)
+        self.assertEqual(self.client.request("/jobs/" + job, receipt), result)
+        self.assertEqual(self.client.wait(job, 1), result)
+        stored = result["result"]["file"]
         path = Path(stored["path"])
-        self.assertEqual(path.parent, Path(self.files.name))
+        self.assertEqual(list(Path(self.files.name).iterdir()), [path])
         self.assertTrue(path.name.endswith("evil_name.pdf"))
-        self.assertNotIn("..", path.name.split("-", 1)[1][:2])
         self.assertEqual(path.read_bytes(), b"%PDF-1.4 fixture")
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(stored["sha256"], hashlib.sha256(b"%PDF-1.4 fixture").hexdigest())
+        self.assertEqual(stored["sha256"], ack["sha256"])
         with self.assertRaises(HTTPError):
-            self.put_file(job["id"], b"%PDF-1.4 again")
-        # The extension's word does not replace the broker's record of the file.
-        self.client.request("/jobs/" + job["id"], {"client": "extension-one", "result": {"ok": True, "file": {"path": "/etc/passwd"}}})
-        self.assertEqual(self.client.wait(job["id"], 1)["result"]["file"], stored)
+            self.put_chunk(job, b"x", ack["size"])
 
-    def test_fetch_without_a_delivered_file_is_not_success(self):
+    def test_fetch_requires_a_current_connector_and_broker(self):
         self.client.request("/poll", {"client": "extension-one"})
-        job = self.client.request("/jobs", {"action": "fetch", "tab_id": 3, "pdf": True})
-        self.client.request("/poll", {"client": "extension-one"})
-        self.client.request("/jobs/" + job["id"], {"client": "extension-one", "result": {"ok": True}})
-        self.assertFalse(self.client.wait(job["id"], 1)["result"]["ok"])
+        with self.assertRaisesRegex(BridgeError, "updated broker"):
+            self.client.run({"action": "fetch", "tab_id": 1, "candidate": 0})
+        job = self.client.request("/jobs", {"action": "fetch", "tab_id": 1, "candidate": 0})
+        self.assertIsNone(self.client.request("/poll", {"client": "extension-one"})["job"])
+        self.assertIn("reload", self.client.wait(job["id"], 1)["result"]["error"])
+
+    def test_fetch_rejects_missing_or_inconsistent_receipts_and_cleans_up(self):
+        for override in [None, {"ok": False}, {"size": 1}, {"sha256": "a" * 64}]:
+            job = self.claim_fetch()
+            result = {"ok": True}
+            if override is not None:
+                result.update(self.put_chunk(job, b"start"))
+                result.update(name="data.raw", contentType="application/octet-stream")
+                result.update(override)
+            response = self.client.request("/jobs/" + job, {"client": "extension-one", "result": result})
+            self.assertFalse(response["result"]["ok"])
+            self.assertEqual(list(Path(self.files.name).iterdir()), [])
+
+    def test_stalled_transfer_and_full_disk(self):
+        from unittest.mock import patch
+        for failure in ("idle", "space", "write", "poll"):
+            job = self.claim_fetch()
+            ack = self.put_chunk(job, b"start")
+            broker = self.server.broker
+            if failure == "idle":
+                broker.jobs[job]["upload"].updated -= 200
+                broker.expire_uploads()
+            elif failure == "poll":
+                broker.poll("extension-one", broker.jobs[job]["claimed_at"] + 1)
+            else:
+                with patch("zotero_browser.bridge.shutil.disk_usage") as usage:
+                    usage.return_value.free = 0 if failure == "space" else 2**32
+                    with patch("zotero_browser.bridge.Upload.append", side_effect=OSError("disk full")):
+                        with self.assertRaises(HTTPError):
+                            self.put_chunk(job, b"next", ack["size"])
+            self.assertFalse(self.client.wait(job, 1)["result"]["ok"])
+            self.assertEqual(list(Path(self.files.name).iterdir()), [])
+
+    def test_portable_download_names(self):
+        self.assertEqual(_safe_name("COM1.csv"), "_COM1.csv")
+        self.assertEqual(_safe_name("nul.txt."), "_nul.txt")
+        self.assertEqual(_safe_name("..."), "download.bin")
+        self.assertEqual(_safe_name("data:run"), "data_run")
+        self.assertEqual(_safe_name("a"*200 + ".mp4"), "a"*116 + ".mp4")
+
+    def test_cross_device_copy_removes_incomplete_output(self):
+        from unittest.mock import patch
+        folder = Path(self.files.name)
+        source = folder / "abcd1234-movie.mp4"
+        source.write_bytes(b"video")
+        with patch("os.link", side_effect=OSError("cross device")):
+            with patch("shutil.copyfileobj", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    _move(source, folder)
+            self.assertEqual(list(folder.iterdir()), [source])
+            target = Path(_move(source, folder))
+            self.assertEqual(target.read_bytes(), b"video")
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+
+    def test_fetch_timeout_preserves_job_and_shutdown_removes_partial(self):
+        job = self.claim_fetch()
+        self.put_chunk(job, b"start")
+        with self.assertRaisesRegex(BridgeError, "result " + job):
+            self.client.wait(job, 0)
+        self.assertEqual(self.client.request("/jobs/" + job)["state"], "running")
+        self.server.shutdown()
+        self.server.server_close()
+        self.assertEqual(list(Path(self.files.name).iterdir()), [])
 
     def test_out_folder_receives_the_file_without_replacing_one(self):
         with tempfile.TemporaryDirectory() as folder:

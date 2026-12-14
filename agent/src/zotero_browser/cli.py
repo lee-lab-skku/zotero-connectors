@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -74,9 +75,28 @@ def _move(source, folder):
     name = Path(source).name.split("-", 1)[-1]
     target = folder / name
     stem, suffix, n = target.stem, target.suffix, 1
-    while target.exists():
-        target, n = folder / f"{stem}-{n}{suffix}", n + 1
-    shutil.move(source, target)
+    while True:
+        try:
+            os.link(source, target)
+        except FileExistsError:
+            target, n = folder / f"{stem}-{n}{suffix}", n + 1
+            continue
+        except OSError:
+            # Cross-device move or a filesystem without links. Exclusive
+            # creation also protects dangling symlinks and concurrent writers.
+            try:
+                output = open(target, "xb", opener=lambda p, flags: os.open(p, flags, 0o600))
+            except FileExistsError:
+                target, n = folder / f"{stem}-{n}{suffix}", n + 1
+                continue
+            try:
+                with output, open(source, "rb") as src:
+                    shutil.copyfileobj(src, output, 1024 * 1024)
+            except BaseException:
+                target.unlink(missing_ok=True)
+                raise
+        break
+    Path(source).unlink()
     return str(target)
 
 
@@ -149,7 +169,7 @@ def run(args):
             request["close_on_success"] = args.close_on_success
             request["ready_timeout"] = args.ready_timeout
         result = client.run(request, args.timeout)
-        if args.action == "fetch" and args.out and result.get("result", {}).get("file"):
+        if args.action == "fetch" and args.out and result["result"].get("ok") and result["result"].get("file"):
             result["result"]["file"]["path"] = _move(result["result"]["file"]["path"], args.out)
     if result.get("result", {}).get("ok") is False:
         _fail(args, result, result["result"].get("error", "Browser save failed"), "browser_save_failed")
@@ -198,6 +218,8 @@ def build_parser() -> argparse.ArgumentParser:
         if action in ("inspect", "read", "find", "fetch", "focus", "hide", "close"):
             bp.add_argument("--tab-id", type=int, required=True)
         if action == "fetch":
+            bp.description = ("Stream a listed file through the paired browser without opening or attaching it. "
+                              "For large files increase --timeout or recover the job with result.")
             which = bp.add_mutually_exclusive_group(required=True)
             which.add_argument("--candidate", type=int, help="Index into read's supplementary list, or with --find into find's links, from 0")
             which.add_argument("--pdf", action="store_true", help="The page's citation_pdf_url")

@@ -54,7 +54,7 @@ Downloads use the following safeguards.
   The broker checks the signed digest, client, running job and next byte offset before appending to a private partial file.
   It checks for 16 MiB of remaining disk space and signs the cumulative length and SHA-256 in each reply.
 - **Completion** requires the Connector to check the proof and length and include the final values, name and media type in its signed result.
-  The broker verifies the receipt and links the completed file into place without overwriting another file.
+  The broker verifies the receipt and links the completed file into place, or renames it where the folder's filesystem has no hard links, without overwriting another file.
 - **Cleanup** removes partial files on failure, orderly broker shutdown or three minutes without an upload.
   If removal fails, the broker retries once and logs the temporary filename if the retry fails.
   A persistent error or an abrupt process kill can leave a private `.part` file.

@@ -428,6 +428,26 @@ class BrowserBridgeTests(unittest.TestCase):
         self.assertIn(partial.name, logs.output[0])
         self.assertFalse(self.server.broker.get(job)["result"]["ok"])
 
+    def test_folder_without_hard_links_receives_the_download_without_replacing_one(self):
+        from unittest.mock import patch
+
+        folder = Path(self.files.name)
+        for taken in (False, True):
+            job = self.claim_fetch()
+            ack = self.put_chunk(job, b"table")
+            existing = folder / f"{job[:8]}-table.csv"
+            if taken:
+                existing.write_bytes(b"earlier")
+            receipt = {"client": "extension-one", "result": {
+                "ok": True, **ack, "name": "table.csv", "contentType": "text/csv"}}
+            # FAT and some network mounts refuse every hard link this way.
+            with patch("zotero_browser.bridge.os.link", side_effect=PermissionError("no hard links")):
+                result = self.client.request("/jobs/" + job, receipt)["result"]
+            self.assertEqual(result["ok"], not taken)
+            self.assertEqual(existing.read_bytes(), b"earlier" if taken else b"table")
+            self.assertEqual(list(folder.iterdir()), [existing])
+            existing.unlink()
+
     def test_portable_download_names(self):
         self.assertEqual(_safe_name("COM1.csv"), "_COM1.csv")
         self.assertEqual(_safe_name("nul.txt."), "_nul.txt")

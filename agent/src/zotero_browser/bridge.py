@@ -127,7 +127,17 @@ class Upload:
         if self.path.stat().st_size != self.size:
             raise BridgeError("Stored download length changed")
         # Link only a complete file and never replace an existing download.
-        os.link(self.path, target)
+        try:
+            os.link(self.path, target)
+        except FileExistsError:
+            raise
+        except OSError:
+            # FAT and some network mounts have no hard links. A rename would
+            # replace a file, so check first: only the broker writes in this
+            # folder, and it finishes one upload at a time under its lock.
+            if os.path.lexists(target):
+                raise
+            os.rename(self.path, target)
         return {"path": str(target), "name": name, "size": self.size, "sha256": digest,
                 "contentType": result["contentType"]}
 

@@ -40,6 +40,8 @@ Confirm these prerequisites before dispatching any browser work:
 - **Connection**: `zotero-browser --json status` must report `data.connected: true`.
   Check `data.lastPollAgeSeconds` and `data.runningJob` when available.
   If a job is running, recover it with `result` using its `id` before starting more work.
+  Only its Connector can settle a running job, so if `result` leaves it running and `lastPollAgeSeconds` keeps growing, the browser may have exited.
+  `launch` then starts an exited profile and leaves a running one alone, and the job settles once its Connector connects.
 - **Launch** when disconnected with no outstanding work.
   Run `zotero-browser --json launch` to start the profile in `~/.config/zotero-browser/launch.json` and wait for its Connector.
   It minimizes a newly started window unless given `--foreground`.

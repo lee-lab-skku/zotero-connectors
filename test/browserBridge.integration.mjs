@@ -42,6 +42,7 @@ function* movie() {
  for(let i=0;i<51;i++) yield block;
 }
 let base, uploads=[], saves=[], snapshots=[], citationStatus=429, cookieFetches=0, denyPDF=false, selectedLibrary=4, moves=[], failSelected=false;
+let sawPartial=false;
 const fake=http.createServer(async(req,res)=>{
  const buffers=[];for await(const b of req)buffers.push(b); const bytes=Buffer.concat(buffers);
  res.setHeader('X-Zotero-Version','10.0.0');res.setHeader('Content-Type','application/json');
@@ -81,8 +82,16 @@ const fake=http.createServer(async(req,res)=>{
  if(route.pathname==='/broken.dat'){
   res.setHeader('Content-Type','application/octet-stream');
   res.setHeader('Content-Length',block.length*4);
+  res.setHeader('Connection','close');
   res.write(block);res.write(block);
-  setTimeout(()=>res.destroy(),500);return;
+  // End the response short only once the broker has something to discard.
+  for(let n=0;n<200 && !res.destroyed;n++){
+   if((await fs.readdir(fileDir)).some(name=>name.endsWith('.part'))){
+    sawPartial=true;break;
+   }
+   await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  res.end();return;
  }
  if(route.pathname==='/frame'){res.setHeader('Content-Type','text/html');res.end('<html><body>Embedded frame</body></html>');return;}
  if(route.pathname==='/paper.pdf'){
@@ -220,10 +229,18 @@ try{
  assert.equal(downloaded.size,51*block.length+13);
  assert.equal(downloaded.name,'movie.mp4');
  assert.ok(!JSON.stringify(video).includes('fixture-secret'));
- const before=await fs.readdir(fileDir);
- const broken=await cli([...findFetch,'Broken data']);
- assert.equal(broken.ok,false);assert.deepEqual(await fs.readdir(fileDir),before);
- console.log('PASS: streamed a cookie-bound video over 50 MiB, verified SHA-256 and discarded an interrupted transfer');
+ console.log('PASS: streamed a cookie-bound video over 50 MiB and verified SHA-256');
+ const before=(await fs.readdir(fileDir)).sort();
+ assert.ok(!before.some(name=>name.endsWith('.part')));
+ // Allow the Connector's 120 s idle timer and the next poll to report failure.
+ // A CLI timeout also returns ok=false, but leaves the download running.
+ const broken=await cli([...findFetch,'Broken data','--timeout','150']);
+ assert.equal(broken.ok,false);
+ assert.equal(broken.data?.state,'done',JSON.stringify(broken.error));
+ assert.equal(broken.data.result.ok,false);
+ assert.ok(sawPartial,'The broker never created a partial download');
+ assert.deepEqual((await fs.readdir(fileDir)).sort(),before);
+ console.log('PASS: discarded a partial download after the broker confirmed failure');
  const landing=await cli(['fetch','--tab-id',String(opened.data.result.tab.id),'--candidate','1']);
  assert.equal(landing.ok,false);assert.match(landing.data.result.error,/page/);
  const nameless=await cli(['fetch','--tab-id',String(opened.data.result.tab.id),'--candidate','2']);

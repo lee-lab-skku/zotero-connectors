@@ -19,6 +19,19 @@ The Browser CLI's documents divide by the reader's task:
 - [Working with pages and tabs](browser-cli/pages.md): Opening, showing, hiding and closing tabs and windows, and reading, searching and streaming listed files from a page.
 - [Browser CLI transport and protocol](browser-cli/protocol.md): What the transport allows, how its requests and responses are signed, and what each test suite covers.
 
+## Checking the connection
+
+`zotero-browser --json status` reports `data.connected: true` when a Connector has polled within the last 15 seconds.
+A busy Connector can miss that interval.
+Use these fields under `data` to decide what to check next:
+
+- **`lastPollAgeSeconds`** gives the whole seconds since the last poll, or `null` before the first poll.
+- **`runningJob`** gives the claimed job's `id` and `action` until the broker settles it, or `null` when none is running.
+  Use [result recovery](browser-cli/saving.md#results-and-retries) for that ID before retrying a save.
+
+Older brokers omit these fields.
+For a tab that stops responding, see [unresponsive tabs](browser-cli/pages.md#unresponsive-tabs).
+
 ## Responsibilities
 
 The Connector owns tab execution and conservative cleanup; the CLI/broker owns transport, job IDs and receipt recovery.

@@ -13,9 +13,24 @@ This uses a running browser with its existing session; it is not headless execut
 
 Use `zotero-browser focus --tab-id ID` explicitly when a retained tab needs user interaction, then resume saving with `--tab-id ID`.
 `zotero-browser hide --tab-id ID` minimizes the window holding that tab, for a browser kept out of sight between such interactions.
-The page stays loaded in the minimized window, so a later `focus` shows it as it was, including a challenge in progress.
+Minimizing leaves the tab open, but the browser may later freeze it or discard its contents.
 The result reports the window's `windowState`, and `ok: false` if the window did not minimize.
 Browsers can slow timers and rendering in minimized windows, which may delay detection on slow pages.
+
+## Unresponsive tabs
+
+A frozen or discarded tab can prevent a page script from running.
+If the browser reports either condition or a script fails to respond within five seconds, the command fails.
+The job result under `data.result` reports `state: loading` and `waitingFor: tab`.
+The Connector leaves the tab in place and continues serving other jobs.
+
+`open URL` and `save --url` wait longer on the tab they have just opened, whose page can be too busy to answer while it loads or navigates on.
+An unanswered script there counts as a page that is not ready yet.
+The command then fails this way only when the readiness wait ends, which is 30 seconds unless a save sets [`--ready-timeout`](saving.md#timing-controls).
+A tab that the browser reports as frozen or discarded still fails at once.
+
+When appropriate, use `focus` on the returned tab ID, then inspect the page again.
+A discarded tab may reload, so verify its contents before selecting a file or saving.
 
 ## Closing tabs and windows
 

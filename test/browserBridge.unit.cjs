@@ -14,7 +14,7 @@ function brokerReply(token, headers, status, body, options = {}) {
     return {ok: status < 300, status, headers: {get: name => name === 'X-Bridge-Proof' ? value : null}, text: async () => body};
 }
 function context() {
-    // Short waits run at once. The job deadline, the only long timer, is kept in
+    // Short waits run at once. Page and job deadlines are kept in
     // c.timers for a test to fire.
     const c = { URL, console, AbortSignal, AbortController, TextDecoder, timers: [], crypto: globalThis.crypto, TextEncoder, calls: [], selected: {
         id: null, libraryID: 4, libraryName: 'Group', libraryEditable: true, filesEditable: true,
@@ -30,7 +30,7 @@ function context() {
     };
     c.browser = { tabs: { get: async id => ({id, url: 'https://journal.example/article', status: 'complete'}),
         query: async () => [{id: 1, url: 'https://journal.example/article?token=secret', title: 'Paper'}] } };
-    c.setTimeout = (callback, ms) => ms >= 60000 ? c.timers.push(callback) : callback();
+    c.setTimeout = (callback, ms) => ms >= 5000 ? c.timers.push(callback) : callback();
     c.clearTimeout = id => { if (id) c.timers[id - 1] = null; };
     // Repeating timers never fire by themselves; a test calls the one it checks.
     c.intervals = [];
@@ -264,6 +264,124 @@ function tabPageContext(page) {
     }};
     return c;
 }
+
+test('frozen and discarded tabs defer page work without focusing, saving or closing', async () => {
+    for (const flag of ['frozen','discarded']) {
+        for (const request of [{action:'read'}, {action:'find',text:'data'}, {action:'fetch',pdf:true},
+                {action:'inspect'}, {action:'save'}, backgroundSave, {action:'open',url:backgroundSave.url}]) {
+            const c=tabPageContext({});
+            c.Zotero.Connector_Browser.setKeepServiceWorkerAlive=()=>{};
+            c.tab[flag]=true;
+            if (flag==='discarded') c.tab.status='unloaded';
+            const job=request.url ? request : {...request,tab_id:9};
+            const result=await c.Zotero.BrowserBridge.execute(job);
+            assert.equal(result.ok,false);
+            assert.equal(result.state,'loading');
+            assert.equal(result.waitingFor,'tab');
+            assert.match(result.error,new RegExp(flag));
+            assert.equal(result.tab.id,9);
+            assert.equal(result.tab.createdByRequest,!!request.url);
+            assert.equal(result.tab.closed,false);
+            assert.equal(c.tab.active,false);
+            assert.equal(c.injected.length,0);
+            assert.equal(c.calls.length,0);
+            assert.equal(c.removed,undefined);
+            assert.equal(c.timers.filter(Boolean).length,0);
+        }
+    }
+});
+
+test('a freeze during the final target check prevents the toolbar click even on a PDF', async () => {
+    const c=tabPageContext({});
+    let checks=0;
+    c.Zotero.Connector_Browser.getTabInfo=()=>({isPDF:true,detectionDone:true});
+    c.Zotero.Connector.callMethod=async()=>{
+        if (++checks===2) c.tab.frozen=true;
+        return c.selected;
+    };
+    const result=await c.Zotero.BrowserBridge.execute(backgroundSave);
+    assert.equal(checks,2);
+    assert.equal(result.waitingFor,'tab');
+    assert.equal(c.calls.length,0);
+    assert.equal(c.removed,undefined);
+});
+
+test('a late page script cannot start a save or block subsequent jobs', async () => {
+    for (const action of ['read','inspect','save']) {
+        const c=tabPageContext({});
+        let finish;
+        c.browser.scripting.executeScript=()=>new Promise(resolve=>{finish=resolve;});
+        const bridge=c.Zotero.BrowserBridge;
+        const pending=bridge.execute({action,tab_id:9});
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.equal(typeof finish,'function');
+        assert.equal(c.timers.filter(Boolean).length,2);
+        c.timers[1]();
+        const result=await pending;
+        assert.equal(result.waitingFor,'tab');
+        assert.match(result.error,/did not respond/);
+        assert.equal(c.timers.filter(Boolean).length,0);
+        assert.equal((await bridge.execute({action:'tabs'})).ok,true);
+        finish([{result:{markers:[]}}]);
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.equal(c.calls.length,0);
+    }
+});
+
+test('a tab the request opened waits out an unanswered page script within the readiness budget', async () => {
+    for (const request of [backgroundSave, {action:'open',url:backgroundSave.url}]) {
+        const c=tabPageContext({});
+        let now=0;
+        c.Date={now:()=>now};
+        const answer=c.browser.scripting.executeScript;
+        let finish;
+        c.browser.scripting.executeScript=options=>finish ? answer(options) : new Promise(resolve=>{finish=resolve;});
+        const pending=c.Zotero.BrowserBridge.execute(request);
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.equal(typeof finish,'function');
+        assert.equal(c.timers.filter(Boolean).length,2);
+        now=5000;
+        c.timers[1]();
+        const result=await pending;
+        assert.equal(result.ok,true);
+        assert.equal(result.tab.id,9);
+        assert.equal(result.tab.createdByRequest,true);
+        assert.equal(c.timers.filter(Boolean).length,0);
+        const saves=request.action==='save' ? 1 : 0;
+        assert.equal(c.calls.length,saves);
+        // The answer that came too late changes nothing.
+        finish([{result:{markers:[],page:true}}]);
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.equal(c.calls.length,saves);
+    }
+});
+
+test('an opened tab that stays unanswered through the readiness budget is reported as unresponsive', async () => {
+    const c=tabPageContext({});
+    let now=0, scripts=0;
+    c.Date={now:()=>now};
+    c.browser.scripting.executeScript=()=>{scripts++;return new Promise(()=>{});};
+    const pending=c.Zotero.BrowserBridge.execute({...backgroundSave,ready_timeout:8});
+    for (const time of [5000,10000]) {
+        await new Promise(resolve=>setImmediate(resolve));
+        const waiting=c.timers.filter(Boolean);
+        assert.equal(waiting.length,2);
+        now=time;
+        waiting[1]();
+    }
+    const result=await pending;
+    assert.equal(result.ok,false);
+    assert.equal(result.state,'loading');
+    assert.equal(result.waitingFor,'tab');
+    assert.match(result.error,/did not respond/);
+    assert.equal(result.tab.id,9);
+    assert.equal(result.tab.createdByRequest,true);
+    assert.equal(result.tab.closed,false);
+    assert.equal(scripts,2);
+    assert.equal(c.calls.length,0);
+    assert.equal(c.removed,undefined);
+    assert.equal(c.timers.filter(Boolean).length,0);
+});
 
 test('read returns citation meta, DOI, PDF and supplementary links without query strings', async () => {
     const c=tabPageContext({

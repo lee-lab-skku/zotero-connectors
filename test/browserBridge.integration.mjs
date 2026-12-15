@@ -193,6 +193,31 @@ try{
  assert.equal(opened.ok,true);assert.equal(opened.data.result.tab.state,'ready');
  const inspected=await cli(['inspect','--tab-id',String(opened.data.result.tab.id)]);
  assert.equal(inspected.ok,true);assert.equal(inspected.data.result.tab.state,'ready');
+ // Freeze a background tab without changing the active tab or the user's focus.
+ const backgroundPage=(await browser.pages()).find(p=>p.url()===base+'/paper?open=1');
+ const session=await backgroundPage.createCDPSession();
+ const tabState=()=>worker.evaluate(async id=>{
+  const tab=await browser.tabs.get(id);
+  return {active:tab.active,frozen:tab.frozen};
+ },opened.data.result.tab.id);
+ try{
+  await session.send('Page.setWebLifecycleState',{state:'frozen'});
+  const frozen=await tabState();
+  assert.equal(frozen.active,false);
+  if(frozen.frozen!==undefined)assert.equal(frozen.frozen,true);
+  const held=await cli(['read','--tab-id',String(opened.data.result.tab.id),'--timeout','12']);
+  assert.equal(held.data?.state,'done',JSON.stringify(held.error));
+  assert.equal(held.ok,false);
+  assert.equal(held.data.result.waitingFor,'tab');
+  assert.equal(held.data.result.tab.id,opened.data.result.tab.id);
+  assert.equal((await cli(['tabs','--timeout','5'])).ok,true);
+  assert.deepEqual(await tabState(),frozen);
+ }
+ finally{
+  await session.send('Page.setWebLifecycleState',{state:'active'});
+  await session.detach();
+ }
+ console.log('PASS: a frozen tab leaves the bridge available for the next command');
  // Reading returns fixed bibliographic fields from the real DOM, without query strings.
  const read=await cli(['read','--tab-id',String(opened.data.result.tab.id)]);
  assert.equal(read.ok,true,JSON.stringify(read));const pageInfo=read.data.result.page;

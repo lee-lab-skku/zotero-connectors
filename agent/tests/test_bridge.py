@@ -118,6 +118,24 @@ class BrowserBridgeTests(unittest.TestCase):
         self.client.request("/poll", {"client": "extension-one"})
         self.assertTrue(self.client.request("/status")["connected"])
 
+    def test_status_identifies_only_the_running_job_without_its_arguments(self):
+        broker = self.server.broker
+        status = self.client.request("/status")
+        self.assertIsNone(status["lastPollAgeSeconds"])
+        self.assertIsNone(status["runningJob"])
+        broker.poll("one")
+        job = broker.submit({"action": "find", "tab_id": 3, "text": "private phrase"})
+        self.assertIsNone(broker.status()["runningJob"])
+        broker.poll("one")
+        broker.last_seen -= 16
+        status = self.client.request("/status")
+        self.assertFalse(status["connected"])
+        self.assertGreaterEqual(status["lastPollAgeSeconds"], 16)
+        self.assertEqual(status["runningJob"], {"id": job["id"], "action": "find"})
+        self.assertNotIn("private phrase", json.dumps(status))
+        broker.finish(job["id"], "one", {"ok": False})
+        self.assertIsNone(broker.status()["runningJob"])
+
     def test_failed_pdf_result_is_preserved(self):
         broker = self.server.broker
         broker.poll("one")

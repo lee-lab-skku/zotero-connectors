@@ -116,6 +116,16 @@ function browserBridgeFindText(query, limits) {
 	return {count, excerpts, truncated: count > excerpts.length, links, linksTruncated};
 }
 
+class BrowserBridgeTabError extends Error {
+	// unanswered marks a script that got no answer in time, as opposed to a tab
+	// that the browser itself reports as frozen or discarded.
+	constructor(tabId, reason, unanswered = false) {
+		super(`Connector tab ${tabId} ${reason}. Activate the tab and inspect it before retrying.`);
+		this.tabId = tabId;
+		this.unanswered = unanswered;
+	}
+}
+
 Zotero.BrowserBridge = new class {
 	// Link text or path words that publishers use for supplementary files, such as
 	// Wiley's "-sup-0001-" names, ACS and PNAS "suppl_file", RSC "suppdata" and
@@ -452,30 +462,43 @@ Zotero.BrowserBridge = new class {
 	// detected translator, such as a login form's CAPTCHA on an article page, is
 	// reported but does not hold the save; an interstitial page always does.
 	async _pageState(tab) {
+		this._requireLiveTab(tab);
 		const page = this._tabStatus(tab);
 		if (page.state === 'needs_user_action' || page.isPDF || !page.url) return page;
-		let found;
-		try {
-			found = (await browser.scripting.executeScript({target: {tabId: tab.id}, func: browserBridgeFindChallenge}))?.[0]?.result;
-		}
-		catch (_) {
-			return page;
-		}
+		const found = await this._inject(tab, browserBridgeFindChallenge, [], true);
 		if (!found) return page;
 		if (found.markers.length) page.challengeMarkers = found.markers;
 		if (found.page || (found.markers.length && !page.translators.length)) page.state = 'needs_user_action';
 		return page;
 	}
 
-	async _inject(tab, func, args = []) {
+	_requireLiveTab(tab) {
+		if (tab.discarded || tab.frozen) {
+			throw new BrowserBridgeTabError(tab.id, tab.discarded ? 'was discarded' : 'is frozen');
+		}
+	}
+
+	// A tab may freeze after tabs.get(), or the browser may omit the flag.
+	// Race only read-only scripts. A late result must never resume a save.
+	async _inject(tab, func, args = [], optional = false) {
+		this._requireLiveTab(tab);
+		let timer;
 		try {
-			const result = (await browser.scripting.executeScript({target: {tabId: tab.id}, func, args}))?.[0]?.result;
+			const script = browser.scripting.executeScript({target: {tabId: tab.id}, func, args});
+			const deadline = new Promise((_, reject) => {
+				timer = setTimeout(() => reject(new BrowserBridgeTabError(tab.id, 'did not respond', true)), 5000);
+			});
+			const result = (await Promise.race([script, deadline]))?.[0]?.result;
 			if (result) return result;
 		}
-		catch (_) {
-			// For example a browser PDF viewer or a page the browser protects.
+		catch (error) {
+			if (error instanceof BrowserBridgeTabError) throw error;
+			// The browser can deny script access, for example in its PDF viewer.
 		}
-		throw new Error('Connector could not read this page; inspect the tab in the browser');
+		finally {
+			clearTimeout(timer);
+		}
+		if (!optional) throw new Error('Connector could not read this page; inspect the tab in the browser');
 	}
 
 	async _openOrGet(request, context) {
@@ -498,11 +521,27 @@ Zotero.BrowserBridge = new class {
 			throw new Error('ready_timeout must be between 0.5 and 120 seconds');
 		}
 		const needsTranslator = request.action === 'save' && request.require_pdf !== false;
-		for (let n = 0; n < Math.ceil(seconds * 4); n++) {
+		// The budget also ends by the clock, because an unanswered page script
+		// takes far longer than one turn of this loop.
+		const end = Date.now() + seconds * 1000;
+		for (let n = 0; n < Math.ceil(seconds * 4) && Date.now() < end; n++) {
 			tab = await browser.tabs.get(tab.id);
+			this._requireLiveTab(tab);
 			if (/^https?:/.test(tab.url)) {
 				let page = this._tabStatus(tab);
-				if (page.state === 'ready') page = await this._pageState(tab);
+				if (page.state === 'ready') {
+					try {
+						page = await this._pageState(tab);
+					}
+					catch (error) {
+						// A tab this job has just opened can be too busy to answer
+						// while it loads or navigates on, so it is not ready yet
+						// rather than stopped, until the budget ends. An existing
+						// tab that stays silent has more likely been frozen.
+						if (!error.unanswered || context.createdTabId !== tab.id || Date.now() >= end) throw error;
+						page.state = 'loading';
+					}
+				}
 				// An empty detection callback can precede late metadata or a frame's
 				// translator. Page readiness alone is insufficient for a PDF save.
 				if (page.state === 'ready' && (!needsTranslator || page.isPDF || page.translators.length)) return tab;
@@ -583,6 +622,11 @@ Zotero.BrowserBridge = new class {
 			return result;
 		}
 		catch (error) {
+			if (error instanceof BrowserBridgeTabError) {
+				// Only page checks before a write can produce this error.
+				return {ok: false, state: 'loading', waitingFor: 'tab', error: error.message,
+					tab: {id: error.tabId, state: 'loading', createdByRequest: context.createdTabId === error.tabId, closed: false}};
+			}
 			if (error?.code === 'job_deadline') {
 				// The abandoned job keeps its tab: it is neither closed nor reused.
 				const id = context.createdTabId ?? request.tab_id;

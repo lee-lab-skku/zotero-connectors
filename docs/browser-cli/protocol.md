@@ -43,7 +43,23 @@ The broker refuses a request with any of these:
 The broker signs each authenticated response over the request's nonce and the response body.
 The extension and the command act only on responses with that proof.
 A process that takes over the port while the broker is down therefore learns no token and can neither issue jobs nor fake results.
-A file upload is accepted only when its content matches the signed digest.
+
+Downloads use the following safeguards.
+
+- **Compatibility** depends on the `fetch_stream` capability within version 2.
+  The extension advertises it in `targets` and in its signed poll.
+  The broker reports it in `status` after such a poll, so the command can check compatibility without a desktop target lookup.
+  An incompatible pair refuses downloads and can still handle other jobs.
+- **Transfer** uses one signed `PUT /files/ID/OFFSET` at a time, with up to 1 MiB of raw bytes.
+  The broker checks the signed digest, client, running job and next byte offset before appending to a private partial file.
+  It checks for 16 MiB of remaining disk space and signs the cumulative length and SHA-256 in each reply.
+- **Completion** requires the Connector to check the proof and length and include the final values, name and media type in its signed result.
+  The broker verifies the receipt and links the completed file into place, or renames it where the folder's filesystem has no hard links, without overwriting another file.
+- **Cleanup** removes partial files on failure, orderly broker shutdown or three minutes without an upload.
+  If removal fails, the broker retries once and logs the temporary filename if the retry fails.
+  A persistent error or an abrupt process kill can leave a private `.part` file.
+  Cleanup errors leave the job result unchanged.
+  A CLI timeout only ends the caller's wait, as [Fetching supplementary files](pages.md#fetching-supplementary-files) explains.
 
 The CLI submits `/jobs`, the extension claims work through `/poll` and acknowledges `/jobs/ID`.
 A poll signed after the claiming one closes a running job as never started, since the extension polls only while holding no unreported job.
@@ -85,7 +101,8 @@ It does the following:
 - Runs the real translator and attachment pipeline, checks the uploaded bytes and repeat-save behavior, and verifies a PDF failure after metadata creation.
 - Checks empty translations, refused translator requests, translator fallback and the toolbar's unchanged behavior in those cases.
 - Reports a failed Zotero lookup after a save opened its tab as an unknown outcome with its cause, and saves that tab on retry.
-- Reads and searches a fixture page, fetches a cookie-bound supplementary file and refuses a landing page.
+- Reads and searches a fixture page, fetches a cookie-bound PDF and refuses a landing page.
+- Verifies a streamed video fixture over 50 MiB by SHA-256 and checks that an interrupted response leaves no file.
 - Holds a save on a challenge page found in the DOM, closes a tab and a window, and minimizes a window with `hide`.
 
 Headless Chromium does not restore a minimized window on `focus`, so that is not checked, and `launch` is covered only by the command tests.

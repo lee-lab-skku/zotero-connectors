@@ -3,6 +3,9 @@ import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath} from 'node:url';
 import http from 'node:http';
+import {createHash} from 'node:crypto';
+import {createReadStream} from 'node:fs';
+import {Readable} from 'node:stream';
 import fs from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
@@ -33,7 +36,13 @@ function makePDF() {
  return Buffer.from(data+`trailer<</Size ${objects.length+1}/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF\n`);
 }
 const pdf=makePDF();
+const block=Buffer.alloc(1024*1024, 42);
+function* movie() {
+ yield Buffer.from('fixture video');
+ for(let i=0;i<51;i++) yield block;
+}
 let base, uploads=[], saves=[], snapshots=[], citationStatus=429, cookieFetches=0, denyPDF=false, selectedLibrary=4, moves=[], failSelected=false;
+let sawPartial=false;
 const fake=http.createServer(async(req,res)=>{
  const buffers=[];for await(const b of req)buffers.push(b); const bytes=Buffer.concat(buffers);
  res.setHeader('X-Zotero-Version','10.0.0');res.setHeader('Content-Type','application/json');
@@ -43,7 +52,7 @@ const fake=http.createServer(async(req,res)=>{
   // Loading this page makes Zotero's next target lookup fail once, after the save opened its tab.
   if(route.searchParams.has('unknown'))failSelected=true;
   res.setHeader('Content-Type','text/html');res.setHeader('Set-Cookie','access=granted; Path=/; SameSite=Lax');
-  res.end(`<html><head><title>Browser bridge integration paper</title><meta name="citation_title" content="Browser bridge integration paper"><meta name="citation_author" content="Fixture Author"><meta name="citation_date" content="2026"><meta name="citation_journal_title" content="Bridge Test"><meta name="citation_pdf_url" content="${base}/paper.pdf"><meta name="citation_doi" content="10.5555/bridge.1"></head><body>Browser-only PDF<a href="${base}/suppl/paper-sup-0001.pdf?token=fixture-secret">paper-sup-0001-SuppMat.pdf</a><a href="${base}/next">Next article</a><a href="${base}/suppl/landing">Supplementary information (HTML)</a><a href="${base}/suppl/download">Supplementary data (download)</a><a href="#supporting-information">Supporting Information</a><div style="display:none">Hidden panel describes Movie S1.</div><iframe src="${base}/frame"></iframe>${route.searchParams.has('late')?'<script>setTimeout(()=>{const d=document.createElement("div");d.id="late-ready";document.body.append(d);},1500)</script>':''}</body></html>`);return;
+  res.end(`<html><head><title>Browser bridge integration paper</title><meta name="citation_title" content="Browser bridge integration paper"><meta name="citation_author" content="Fixture Author"><meta name="citation_date" content="2026"><meta name="citation_journal_title" content="Bridge Test"><meta name="citation_pdf_url" content="${base}/paper.pdf"><meta name="citation_doi" content="10.5555/bridge.1"></head><body>Browser-only PDF<a href="${base}/suppl/paper-sup-0001.pdf?token=fixture-secret">paper-sup-0001-SuppMat.pdf</a><a href="${base}/next">Next article</a><a href="${base}/suppl/landing">Supplementary information (HTML)</a><a href="${base}/suppl/download">Supplementary data (download)</a><a href="${base}/movie.mp4?sig=fixture-secret">Video clip</a><a href="${base}/broken.dat">Broken data</a><a href="#supporting-information">Supporting Information</a><div style="display:none">Hidden panel describes Movie S1.</div><iframe src="${base}/frame"></iframe>${route.searchParams.has('late')?'<script>setTimeout(()=>{const d=document.createElement("div");d.id="late-ready";document.body.append(d);},1500)</script>':''}</body></html>`);return;
  }
  // A Cloudflare-style interstitial whose title and metadata look like the paper.
  if(route.pathname==='/challenge'){
@@ -65,6 +74,25 @@ const fake=http.createServer(async(req,res)=>{
  // A PDF sent as a nameless download from a URL without an extension.
  if(route.pathname==='/suppl/download'){res.setHeader('Content-Type','application/octet-stream');res.end(pdf);return;}
  if(route.pathname==='/suppl/landing'){res.setHeader('Content-Type','text/html');res.end('<html><body>Supplementary landing</body></html>');return;}
+ if(route.pathname==='/movie.mp4'){
+  if(!req.headers.cookie?.includes('access=granted'))return send({error:'browser cookie required'},403);
+  res.setHeader('Content-Type','video/mp4');
+  Readable.from(movie()).pipe(res);return;
+ }
+ if(route.pathname==='/broken.dat'){
+  res.setHeader('Content-Type','application/octet-stream');
+  res.setHeader('Content-Length',block.length*4);
+  res.setHeader('Connection','close');
+  res.write(block);res.write(block);
+  // End the response short only once the broker has something to discard.
+  for(let n=0;n<200 && !res.destroyed;n++){
+   if((await fs.readdir(fileDir)).some(name=>name.endsWith('.part'))){
+    sawPartial=true;break;
+   }
+   await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  res.end();return;
+ }
  if(route.pathname==='/frame'){res.setHeader('Content-Type','text/html');res.end('<html><body>Embedded frame</body></html>');return;}
  if(route.pathname==='/paper.pdf'){
   if(denyPDF || !req.headers.cookie?.includes('access=granted'))return send({error:'browser cookie required'},403);
@@ -189,8 +217,32 @@ try{
  const fetchedPDF=await cli(['fetch','--tab-id',String(opened.data.result.tab.id),'--pdf','--out',outDir]);
  assert.equal(fetchedPDF.ok,true,JSON.stringify(fetchedPDF));assert.equal(path.dirname(fetchedPDF.data.result.file.path),outDir);
  assert.deepEqual(await fs.readFile(fetchedPDF.data.result.file.path),pdf);
+ const findFetch=['fetch','--tab-id',String(opened.data.result.tab.id),'--candidate','0','--find'];
+ const video=await cli([...findFetch,'Video clip']);
+ assert.equal(video.ok,true,JSON.stringify(video));
+ const downloaded=video.data.result.file;
+ const expected=createHash('sha256'),actual=createHash('sha256');
+ for(const chunk of movie())expected.update(chunk);
+ for await(const chunk of createReadStream(downloaded.path))actual.update(chunk);
+ assert.equal(downloaded.sha256,expected.digest('hex'));
+ assert.equal(downloaded.sha256,actual.digest('hex'));
+ assert.equal(downloaded.size,51*block.length+13);
+ assert.equal(downloaded.name,'movie.mp4');
+ assert.ok(!JSON.stringify(video).includes('fixture-secret'));
+ console.log('PASS: streamed a cookie-bound video over 50 MiB and verified SHA-256');
+ const before=(await fs.readdir(fileDir)).sort();
+ assert.ok(!before.some(name=>name.endsWith('.part')));
+ // Allow the Connector's 120 s idle timer and the next poll to report failure.
+ // A CLI timeout also returns ok=false, but leaves the download running.
+ const broken=await cli([...findFetch,'Broken data','--timeout','150']);
+ assert.equal(broken.ok,false);
+ assert.equal(broken.data?.state,'done',JSON.stringify(broken.error));
+ assert.equal(broken.data.result.ok,false);
+ assert.ok(sawPartial,'The broker never created a partial download');
+ assert.deepEqual((await fs.readdir(fileDir)).sort(),before);
+ console.log('PASS: discarded a partial download after the broker confirmed failure');
  const landing=await cli(['fetch','--tab-id',String(opened.data.result.tab.id),'--candidate','1']);
- assert.equal(landing.ok,false);assert.match(landing.data.result.error,/text\/html, not a document/);
+ assert.equal(landing.ok,false);assert.match(landing.data.result.error,/page/);
  const nameless=await cli(['fetch','--tab-id',String(opened.data.result.tab.id),'--candidate','2']);
  assert.equal(nameless.ok,true,JSON.stringify(nameless));assert.equal(nameless.data.result.file.contentType,'application/pdf');
  assert.deepEqual(await fs.readFile(nameless.data.result.file.path),pdf);

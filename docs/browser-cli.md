@@ -16,7 +16,7 @@ The Browser CLI's documents divide by the reader's task:
 
 - [Setting up the Browser CLI](browser-cli/setup.md): The first setup and pairing, installing, updating and reverting a development build, and launching the agents' browser profile.
 - [Saving through the Browser CLI](browser-cli/saving.md): Where a save goes, the checks and waits before it, its results and retries, the tabs it closes, and batches.
-- [Working with pages and tabs](browser-cli/pages.md): Opening, showing, hiding and closing tabs and windows, and reading, searching and fetching from a page.
+- [Working with pages and tabs](browser-cli/pages.md): Opening, showing, hiding and closing tabs and windows, and reading, searching and streaming listed files from a page.
 - [Browser CLI transport and protocol](browser-cli/protocol.md): What the transport allows, how its requests and responses are signed, and what each test suite covers.
 
 ## Responsibilities

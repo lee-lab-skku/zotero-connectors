@@ -32,6 +32,10 @@ function context() {
         query: async () => [{id: 1, url: 'https://journal.example/article?token=secret', title: 'Paper'}] } };
     c.setTimeout = (callback, ms) => ms >= 60000 ? c.timers.push(callback) : callback();
     c.clearTimeout = id => { if (id) c.timers[id - 1] = null; };
+    // Repeating timers never fire by themselves; a test calls the one it checks.
+    c.intervals = [];
+    c.setInterval = (callback, ms) => c.intervals.push({callback, ms});
+    c.clearInterval = id => { if (id) c.intervals[id - 1] = null; };
     c.activated = new Set(); c.logged = [];
     c.browser.tabs.onActivated = {addListener: f => c.activated.add(f), removeListener: f => c.activated.delete(f)};
     c.receipt = {sessionID: 'session', desktopSaved: true, target: 'L4', items: [{attachments: [{mimeType: 'application/pdf', stored: true}]}]};
@@ -381,8 +385,9 @@ test('close removes a tab or its window, and closes the last window only after r
 });
 
 function mockDownload(c, {mimeType='application/pdf', bytes=1234, status=200, head='%PDF-1.7', body, proof, headers={}}={}) {
-    c.fetched=[];c.uploads=[];c.rules=[];c.keepAlive=0;
+    c.fetched=[];c.uploads=[];c.rules=[];c.keepAlive=0;c.pings=0;
     c.Zotero.Connector_Browser.setKeepServiceWorkerAlive=value=>c.keepAlive+=value?1:-1;
+    c.browser.runtime={...c.browser.runtime,getPlatformInfo:async()=>{c.pings++;return {};}};
     c.Zotero.ItemSaver={_attachmentHeaders:async(url,tab)=>{c.fetched.push({url,tab:tab.id});return {Cookie:'browser-only'};}};
     c.Zotero.WebRequestIntercept={
         replaceHeadersDNR:async(url,headers,exact)=>{assert.equal(exact,true);c.rules.push(headers);return 7;},
@@ -458,10 +463,14 @@ test('an idle fetch aborts the response and releases the worker',async()=>{
     const job=fetchJob(c);
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(c.keepAlive,1);
+    // The job pings an extension API itself, since the shared keep-alive stops after an hour.
+    const ping=c.intervals.find(Boolean);
+    assert.equal(ping?.ms,20000);ping.callback();assert.equal(c.pings,1);
     c.timers.find(Boolean)();
     await assert.rejects(job,/stalled/);
     assert.equal(c.signal.aborted,true);
     assert.equal(c.keepAlive,0);
+    assert.equal(c.intervals.find(Boolean),undefined);
 });
 
 test('candidate formats are open, names ignore query strings, and citation PDFs need a signature',async()=>{

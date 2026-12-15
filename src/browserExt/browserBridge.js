@@ -542,6 +542,10 @@ Zotero.BrowserBridge = new class {
 		const deadline = new Promise((_, reject) => {
 			if (request.action === 'fetch') {
 				Zotero.Connector_Browser.setKeepServiceWorkerAlive(true);
+				// The Connector's keep-alive gives up once its counter has been up for
+				// an hour, and a stream makes no extension call that would keep a
+				// Manifest V3 worker running. The stall timer below bounds this one.
+				context.keepAlive = setInterval(() => browser.runtime.getPlatformInfo().catch(() => {}), 20000);
 				context.controller = new AbortController();
 				context.progress = () => {
 					clearTimeout(timer);
@@ -596,6 +600,7 @@ Zotero.BrowserBridge = new class {
 		finally {
 			clearTimeout(timer);
 			if (context.controller) {
+				clearInterval(context.keepAlive);
 				context.controller.abort();
 				Zotero.Connector_Browser.setKeepServiceWorkerAlive(false);
 			}

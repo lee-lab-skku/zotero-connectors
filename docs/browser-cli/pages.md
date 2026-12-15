@@ -24,6 +24,11 @@ If the browser reports either condition or a script fails to respond within five
 The job result under `data.result` reports `state: loading` and `waitingFor: tab`.
 The Connector leaves the tab in place and continues serving other jobs.
 
+`open URL` and `save --url` wait longer on the tab they have just opened, whose page can be too busy to answer while it loads or navigates on.
+An unanswered script there counts as a page that is not ready yet.
+The command then fails this way only when the readiness wait ends, which is 30 seconds unless a save sets [`--ready-timeout`](saving.md#timing-controls).
+A tab that the browser reports as frozen or discarded still fails at once.
+
 When appropriate, use `focus` on the returned tab ID, then inspect the page again.
 A discarded tab may reload, so verify its contents before selecting a file or saving.
 

@@ -324,6 +324,61 @@ test('a late page script cannot start a save or block subsequent jobs', async ()
     }
 });
 
+test('a tab the request opened waits out an unanswered page script within the readiness budget', async () => {
+    for (const request of [backgroundSave, {action:'open',url:backgroundSave.url}]) {
+        const c=tabPageContext({});
+        let now=0;
+        c.Date={now:()=>now};
+        const answer=c.browser.scripting.executeScript;
+        let finish;
+        c.browser.scripting.executeScript=options=>finish ? answer(options) : new Promise(resolve=>{finish=resolve;});
+        const pending=c.Zotero.BrowserBridge.execute(request);
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.equal(typeof finish,'function');
+        assert.equal(c.timers.filter(Boolean).length,2);
+        now=5000;
+        c.timers[1]();
+        const result=await pending;
+        assert.equal(result.ok,true);
+        assert.equal(result.tab.id,9);
+        assert.equal(result.tab.createdByRequest,true);
+        assert.equal(c.timers.filter(Boolean).length,0);
+        const saves=request.action==='save' ? 1 : 0;
+        assert.equal(c.calls.length,saves);
+        // The answer that came too late changes nothing.
+        finish([{result:{markers:[],page:true}}]);
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.equal(c.calls.length,saves);
+    }
+});
+
+test('an opened tab that stays unanswered through the readiness budget is reported as unresponsive', async () => {
+    const c=tabPageContext({});
+    let now=0, scripts=0;
+    c.Date={now:()=>now};
+    c.browser.scripting.executeScript=()=>{scripts++;return new Promise(()=>{});};
+    const pending=c.Zotero.BrowserBridge.execute({...backgroundSave,ready_timeout:8});
+    for (const time of [5000,10000]) {
+        await new Promise(resolve=>setImmediate(resolve));
+        const waiting=c.timers.filter(Boolean);
+        assert.equal(waiting.length,2);
+        now=time;
+        waiting[1]();
+    }
+    const result=await pending;
+    assert.equal(result.ok,false);
+    assert.equal(result.state,'loading');
+    assert.equal(result.waitingFor,'tab');
+    assert.match(result.error,/did not respond/);
+    assert.equal(result.tab.id,9);
+    assert.equal(result.tab.createdByRequest,true);
+    assert.equal(result.tab.closed,false);
+    assert.equal(scripts,2);
+    assert.equal(c.calls.length,0);
+    assert.equal(c.removed,undefined);
+    assert.equal(c.timers.filter(Boolean).length,0);
+});
+
 test('read returns citation meta, DOI, PDF and supplementary links without query strings', async () => {
     const c=tabPageContext({
         meta:[['citation_title','Paper'],['citation_doi','10.1002/adfm.202312345'],['citation_pdf_url','https://journal.example/doi/pdf/10.1002/adfm.202312345?token=secret'],

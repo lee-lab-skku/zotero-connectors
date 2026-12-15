@@ -95,6 +95,14 @@ The Connector checks for frozen or discarded tabs and waits at most five seconds
 The bridge ignores late results and can resume polling before the broker marks the connection idle.
 Only the caller decides whether to bring a tab to the front.
 
+What an unanswered script means depends on where the tab came from:
+
+- **Existing tabs**: A tab that stays silent has probably been frozen without the browser reporting it, so the job fails at the first unanswered script.
+- **Tabs the job opened**: The job is still waiting for such a page to become ready.
+  A loading page can be too busy to answer, or can navigate on before it does.
+  The readiness wait holds polling for its whole budget in any case.
+  An unanswered script therefore counts as a page that is not ready yet, and the job fails only when the budget ends.
+
 The Connector cannot attach a file to an existing item.
 Zotero's connector server lets attachment requests reach only items of the same save session, so a library tool attaches what `fetch` downloads.
 Clicks and same-site navigation are on hold, because the pages examined so far held their supplementary links in the page even behind collapsed panels.

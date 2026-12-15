@@ -117,9 +117,12 @@ function browserBridgeFindText(query, limits) {
 }
 
 class BrowserBridgeTabError extends Error {
-	constructor(tabId, reason) {
+	// unanswered marks a script that got no answer in time, as opposed to a tab
+	// that the browser itself reports as frozen or discarded.
+	constructor(tabId, reason, unanswered = false) {
 		super(`Connector tab ${tabId} ${reason}. Activate the tab and inspect it before retrying.`);
 		this.tabId = tabId;
+		this.unanswered = unanswered;
 	}
 }
 
@@ -422,7 +425,7 @@ Zotero.BrowserBridge = new class {
 		try {
 			const script = browser.scripting.executeScript({target: {tabId: tab.id}, func, args});
 			const deadline = new Promise((_, reject) => {
-				timer = setTimeout(() => reject(new BrowserBridgeTabError(tab.id, 'did not respond')), 5000);
+				timer = setTimeout(() => reject(new BrowserBridgeTabError(tab.id, 'did not respond', true)), 5000);
 			});
 			const result = (await Promise.race([script, deadline]))?.[0]?.result;
 			if (result) return result;
@@ -457,12 +460,27 @@ Zotero.BrowserBridge = new class {
 			throw new Error('ready_timeout must be between 0.5 and 120 seconds');
 		}
 		const needsTranslator = request.action === 'save' && request.require_pdf !== false;
-		for (let n = 0; n < Math.ceil(seconds * 4); n++) {
+		// The budget also ends by the clock, because an unanswered page script
+		// takes far longer than one turn of this loop.
+		const end = Date.now() + seconds * 1000;
+		for (let n = 0; n < Math.ceil(seconds * 4) && Date.now() < end; n++) {
 			tab = await browser.tabs.get(tab.id);
 			this._requireLiveTab(tab);
 			if (/^https?:/.test(tab.url)) {
 				let page = this._tabStatus(tab);
-				if (page.state === 'ready') page = await this._pageState(tab);
+				if (page.state === 'ready') {
+					try {
+						page = await this._pageState(tab);
+					}
+					catch (error) {
+						// A tab this job has just opened can be too busy to answer
+						// while it loads or navigates on, so it is not ready yet
+						// rather than stopped, until the budget ends. An existing
+						// tab that stays silent has more likely been frozen.
+						if (!error.unanswered || context.createdTabId !== tab.id || Date.now() >= end) throw error;
+						page.state = 'loading';
+					}
+				}
 				// An empty detection callback can precede late metadata or a frame's
 				// translator. Page readiness alone is insufficient for a PDF save.
 				if (page.state === 'ready' && (!needsTranslator || page.isPDF || page.translators.length)) return tab;

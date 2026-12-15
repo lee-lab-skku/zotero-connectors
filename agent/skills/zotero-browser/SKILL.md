@@ -38,9 +38,13 @@ Confirm these prerequisites before dispatching any browser work:
 - **Pairing**: The Connector is paired in its preferences under Advanced, Browser CLI, with the broker's port and token file contents.
   Never print the token.
 - **Connection**: `zotero-browser --json status` must report `data.connected: true`.
-  If it does not, `zotero-browser --json launch` starts the profile configured in `~/.config/zotero-browser/launch.json`, waits for its Connector, and then minimizes the new window unless `--foreground` is given.
+  Check `data.lastPollAgeSeconds` and `data.runningJob` when available.
+  If a job is running, recover it with `result` using its `id` before starting more work.
+- **Launch** when disconnected with no outstanding work.
+  Run `zotero-browser --json launch` to start the profile in `~/.config/zotero-browser/launch.json` and wait for its Connector.
+  It minimizes a newly started window unless given `--foreground`.
   `launch` is the agent's own step for a running broker without its browser and does not start a broker.
-  Broker and browser must reach the same loopback port.
+- **Loopback**: Broker and browser must reach the same loopback port.
   From WSL with a Windows browser, check this first, and run the broker and CLI on Windows if it fails.
 - **Options**: A non-default `--port` or `--token-file` must be passed to every related command.
 
@@ -131,7 +135,10 @@ The tool does not solve CAPTCHAs, and CAPTCHA extensions are optional parts of t
 Handle the browser's windows and tabs with these commands:
 
 - **Showing**: `focus --tab-id ID` brings a tab and its window to the front, for the user to act on.
-- **Hiding**: `hide --tab-id ID` minimizes the window again once the user is done; the page stays loaded.
+- **Hiding**: `hide --tab-id ID` minimizes the window again once the user is done.
+- **Unresponsive tabs**: `waitingFor: tab` means the tab was frozen, discarded or slow to answer a page check.
+  No save started for that request.
+  Continue with other tabs, then use `focus` when appropriate and inspect the same tab before retrying.
 - **Closing**: `close --tab-id ID` closes a tab, and `--window` closes the whole window holding it.
   Close only tabs this work opened or the user asked to close, after their outcome is settled, because closing discards the page.
   Closing the last window quits the browser after the result arrives with `browserClosing: true`; `launch` starts it again.

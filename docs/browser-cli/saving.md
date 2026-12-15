@@ -55,7 +55,8 @@ These pre-save states create no item:
   Challenge words within a longer title, such as "CAPTCHA" or "security check", count only where no translator or PDF was detected.
   A visible Turnstile, reCAPTCHA or hCaptcha widget likewise counts only where no translator or PDF was detected, so an article about CAPTCHAs saves normally.
   `tab.challengeMarkers` names the visible widgets, also when one sits beside a translator, as in a login form on an article page.
-- **`state: loading`**: Page detection did not finish within the wait.
+- **`state: loading`** means page detection did not finish within the wait or a page check could not complete.
+  With `waitingFor: tab`, the [tab was unresponsive](pages.md#unresponsive-tabs) and the save stopped before the toolbar action.
   A tab whose first page had not loaded at all reports `url: null`.
 
 They are observations based on page state, not a diagnosis of subscription rights or the challenge provider.
@@ -147,7 +148,7 @@ zotero-browser --json result JOB_ID --timeout 180
 ```
 
 If the job is still running when that wait ends, `result` reports the same error again.
-The broker keeps no list of unfinished jobs, and `status` reports only how many it holds, so keep the job ID.
+Keep the job ID because [status](../browser-cli.md#checking-the-connection) identifies only the currently claimed job.
 Do not submit another save to recover a lost response.
 The broker claims jobs once; a disconnected or restarted extension does not replay an uncertain click.
 

@@ -265,7 +265,11 @@ class Broker:
 
     def status(self):
         with self.lock:
-            return {"protocol": PROTOCOL, "brokerID": self.id, "connected": bool(self.client and time.monotonic() - self.last_seen < 15),
+            age = time.monotonic() - self.last_seen if self.client else None
+            running = next((job for job in self.jobs.values() if job["state"] == "running"), None)
+            return {"protocol": PROTOCOL, "brokerID": self.id, "connected": age is not None and age < 15,
+                    "lastPollAgeSeconds": int(age) if age is not None else None,
+                    "runningJob": {"id": running["id"], "action": running["request"]["action"]} if running else None,
                     "jobs": len(self.jobs)}
 
 

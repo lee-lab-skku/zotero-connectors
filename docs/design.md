@@ -89,6 +89,12 @@ Each operation keeps what it returns narrow:
   It takes documents and data files up to 50 MB.
   It leaves out videos, whose attachment usually needs a person's judgment and a procedure of its own.
 
+A background tab can freeze while a bridge script waits to read its page.
+The Connector handles one job at a time, so an unanswered script can stop polling long enough for the browser to terminate the worker.
+The Connector checks for frozen or discarded tabs and waits at most five seconds for each read-only script.
+The bridge ignores late results and can resume polling before the broker marks the connection idle.
+Only the caller decides whether to bring a tab to the front.
+
 The Connector cannot attach a file to an existing item.
 Zotero's connector server lets attachment requests reach only items of the same save session, so a library tool attaches what `fetch` downloads.
 Clicks and same-site navigation are on hold, because the pages examined so far held their supplementary links in the page even behind collapsed panels.
@@ -129,7 +135,7 @@ The profile runs in an ordinary window that `hide` minimizes and `focus` restore
   One data directory opens in one browser instance only, so a headless browser would restart with a window and lose the page.
 - **Little gain**: Saves still go to a running Zotero desktop.
 
-A minimized window keeps the page loaded, so `focus` shows it as it was, including a challenge in progress.
+Minimizing leaves the tab open, though a browser can later freeze or discard a background page.
 
 `launch` minimizes a profile that it starts as soon as its Connector connects, so the agents' browser does not cover a person's work.
 A fresh window holds no publication tab yet, so the Connector minimizes every window of the profile rather than the window of one tab.

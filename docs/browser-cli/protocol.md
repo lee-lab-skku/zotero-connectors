@@ -82,6 +82,7 @@ This starts an isolated Chromium profile, a cookie-protected fixture publisher, 
 It covers the Chromium build only; the Firefox build shares the bridge code but is not exercised by it.
 It does the following:
 
+- Freezes a background tab and checks that another command succeeds while that tab stays inactive.
 - Runs the real translator and attachment pipeline, checks the uploaded bytes and repeat-save behavior, and verifies a PDF failure after metadata creation.
 - Checks empty translations, refused translator requests, translator fallback and the toolbar's unchanged behavior in those cases.
 - Reports a failed Zotero lookup after a save opened its tab as an unknown outcome with its cause, and saves that tab on retry.

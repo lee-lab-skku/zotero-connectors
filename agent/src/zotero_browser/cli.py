@@ -170,6 +170,8 @@ def build_parser() -> argparse.ArgumentParser:
         bp.add_argument("--token-file", default=DEFAULT_TOKEN_FILE)
         if action not in ("serve", "status", "launch"):
             bp.add_argument("--timeout", type=float, default=120)
+        if action == "status":
+            bp.description = "Show connection status, seconds since the last poll and the running job's ID and action."
         if action == "serve":
             bp.add_argument("--file-dir", default=DEFAULT_FILE_DIR, help="Private folder for files that fetch downloads")
         if action == "launch":

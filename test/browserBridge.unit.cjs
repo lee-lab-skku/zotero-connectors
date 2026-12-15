@@ -16,7 +16,7 @@ function brokerReply(token, headers, status, body, options = {}) {
 function context() {
     // Short waits run at once. Page and job deadlines are kept in
     // c.timers for a test to fire.
-    const c = { URL, console, AbortSignal, timers: [], crypto: globalThis.crypto, TextEncoder, calls: [], selected: {
+    const c = { URL, console, AbortSignal, AbortController, TextDecoder, timers: [], crypto: globalThis.crypto, TextEncoder, calls: [], selected: {
         id: null, libraryID: 4, libraryName: 'Group', libraryEditable: true, filesEditable: true,
         targets: [{id: 'L4', name: 'Group'}]
     }};
@@ -32,6 +32,10 @@ function context() {
         query: async () => [{id: 1, url: 'https://journal.example/article?token=secret', title: 'Paper'}] } };
     c.setTimeout = (callback, ms) => ms >= 5000 ? c.timers.push(callback) : callback();
     c.clearTimeout = id => { if (id) c.timers[id - 1] = null; };
+    // Repeating timers never fire by themselves; a test calls the one it checks.
+    c.intervals = [];
+    c.setInterval = (callback, ms) => c.intervals.push({callback, ms});
+    c.clearInterval = id => { if (id) c.intervals[id - 1] = null; };
     c.activated = new Set(); c.logged = [];
     c.browser.tabs.onActivated = {addListener: f => c.activated.add(f), removeListener: f => c.activated.delete(f)};
     c.receipt = {sessionID: 'session', desktopSaved: true, target: 'L4', items: [{attachments: [{mimeType: 'application/pdf', stored: true}]}]};
@@ -498,59 +502,116 @@ test('close removes a tab or its window, and closes the last window only after r
     assert.equal((await bridge.execute({action:'close',tab_id:9})).ok,true);assert.equal(c.removed,9);
 });
 
-function fetchContext({mimeType='application/pdf', bytes=1234, fail, head=''}={}) {
-    const c=tabPageContext({meta:[['citation_pdf_url','https://journal.example/doi/pdf/10.1002/x?token=pdf-secret']],
-        links:[['adfm202312345-sup-0001-SuppMat.docx','https://journal.example/action/downloadSupplement?doi=10.1002&file=adfm-sup-0001.docx'],
-            ['Supplementary information PDF','https://journal.example/suppdata/d0/py/d0py1.pdf']]});
-    c.fetched=[];c.uploads=[];
-    c.Zotero.ItemSaver={_fetchAttachment:async(attachment,tab,bypass)=>{
-        c.fetched.push({url:attachment.url,bypass,tab:tab.id});
-        if(fail)throw Error('Attachment download failed with HTTP status 403');
-        attachment.mimeType=mimeType;const data=new ArrayBuffer(bytes);new Uint8Array(data).set(Buffer.from(head));return data;}};
-    c.fetch=async(url,options)=>{c.uploads.push({url,...options});return brokerReply('t'.repeat(40),options.headers,200,'{"stored":true}');};
+function mockDownload(c, {mimeType='application/pdf', bytes=1234, status=200, head='%PDF-1.7', body, proof, headers={}}={}) {
+    c.fetched=[];c.uploads=[];c.rules=[];c.keepAlive=0;c.pings=0;
+    c.Zotero.Connector_Browser.setKeepServiceWorkerAlive=value=>c.keepAlive+=value?1:-1;
+    c.browser.runtime={...c.browser.runtime,getPlatformInfo:async()=>{c.pings++;return {};}};
+    c.Zotero.ItemSaver={_attachmentHeaders:async(url,tab)=>{c.fetched.push({url,tab:tab.id});return {Cookie:'browser-only'};}};
+    c.Zotero.WebRequestIntercept={
+        replaceHeadersDNR:async(url,headers,exact)=>{assert.equal(exact,true);c.rules.push(headers);return 7;},
+        removeRuleDNR:async rule=>{assert.equal(rule,7);c.removedRule=true;}
+    };
+    let hash,size;
+    c.fetch=async(url,options)=>{
+        if (options.method!=='PUT') {
+            c.signal=options.signal;
+            assert.equal(options.credentials,'include');
+            assert.equal(options.headers,undefined);
+            hash=nodeCrypto.createHash('sha256');size=0;
+            const data=Buffer.alloc(bytes);Buffer.from(head).copy(data);
+            return new Response(body || data,{status,headers:mimeType?{'Content-Type':mimeType,...headers}:headers});
+        }
+        assert.equal(options.credentials,'omit');
+        assert.equal(options.redirect,'error');
+        assert.equal(c.removedRule,true);
+        assert.ok(!JSON.stringify(options.headers).includes('browser-only'));
+        const h=options.headers;
+        assert.equal(h['X-Bridge-Body-SHA256'],sha256(options.body));
+        assert.equal(h.Authorization,'Bridge '+hmac('t'.repeat(40),['zotero-browser-request','PUT',new URL(url).pathname,
+            h['X-Bridge-Time'],h['X-Bridge-Nonce'],sha256(options.body)].join('\n')));
+        c.uploads.push({url,headers:h,size:options.body.length});
+        hash.update(options.body);size+=options.body.length;
+        return brokerReply('t'.repeat(40),h,200,JSON.stringify({size,sha256:hash.copy().digest('hex')}),proof?{proof}:{});
+    };
     c.Zotero.BrowserBridge._config={port:23120,token:'t'.repeat(40),client:'client-one'};
     return c;
 }
 
-test('fetch downloads a listed candidate with the browser session and hands it to the broker', async () => {
-    const c=fetchContext({mimeType:'application/octet-stream'});
-    const result=JSON.parse(JSON.stringify(await c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,candidate:0},'job-1')));
-    assert.equal(result.ok,true);assert.equal(result.contentType,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-    assert.deepEqual(c.fetched,[{url:'https://journal.example/action/downloadSupplement?doi=10.1002&file=adfm-sup-0001.docx',bypass:false,tab:9}]);
-    assert.equal(c.uploads.length,1);assert.equal(c.uploads[0].url,'http://127.0.0.1:23120/files/job-1');assert.equal(c.uploads[0].method,'PUT');
-    assert.equal(c.uploads[0].headers['X-File-Name'],'adfm202312345-sup-0001-SuppMat.docx');assert.equal(c.uploads[0].headers['X-Bridge-Client'],'client-one');
-    assert.deepEqual(result.source,{url:'https://journal.example/action/downloadSupplement',hasQuery:true});assert.equal(result.size,1234);
-    const pdf=fetchContext();
-    const fromMeta=await pdf.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,pdf:true},'job-2');
-    assert.equal(fromMeta.ok,true);assert.equal(pdf.fetched[0].url,'https://journal.example/doi/pdf/10.1002/x?token=pdf-secret');
-    assert.equal(pdf.uploads[0].headers['X-File-Name'],'article.pdf');
-    assert.ok(!JSON.stringify(fromMeta).includes('secret'));
+function fetchContext(options) {
+    return mockDownload(tabPageContext({meta:[['citation_pdf_url','https://journal.example/doi/pdf/10.1002/x?token=pdf-secret']],
+        links:[['adfm202312345-sup-0001-SuppMat.docx','https://journal.example/action/downloadSupplement?doi=10.1002&file=adfm-sup-0001.docx'],
+            ['Supplementary information PDF','https://journal.example/suppdata/d0/py/d0py1.pdf']]}),options);
+}
+const fetchJob=(c,request={candidate:0})=>c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,...request},'job-1');
+
+test('fetch signs and acknowledges ordered chunks without handing credentials to the broker', async () => {
+    const bytes=2*1024*1024+1;
+    const c=fetchContext({mimeType:'application/octet-stream',head:'PK\x03\x04',bytes});
+    const result=await fetchJob(c);
+    assert.equal(result.contentType,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    assert.deepEqual(c.fetched,[{url:'https://journal.example/action/downloadSupplement?doi=10.1002&file=adfm-sup-0001.docx',tab:9}]);
+    assert.deepEqual(c.uploads.map(u=>u.url.split('/files/')[1]),['job-1/0','job-1/1048576','job-1/2097152']);
+    assert.deepEqual(c.uploads.map(u=>u.size),[1048576,1048576,1]);
+    assert.equal(c.uploads[0].headers['X-Bridge-Client'],'client-one');
+    assert.equal(result.name,'adfm202312345-sup-0001-SuppMat.docx');
+    assert.equal(result.size,bytes);assert.equal(c.keepAlive,0);
+    assert.equal(result.source.hasQuery,true);assert.ok(!JSON.stringify(result).includes('doi='));
+    await assert.rejects(fetchJob(fetchContext({proof:'wrong'})),/could not complete/);
 });
 
-test('fetch refuses pages, videos, oversized files and missing candidates without uploading', async () => {
-    for(const [options,request,pattern] of [[{mimeType:'text/html'},{candidate:1},/text\/html, not a document/],
-            [{mimeType:'video/mp4'},{candidate:1},/video\/mp4/],[{bytes:50*1024*1024+1},{candidate:1},/refused a file/],
-            [{},{candidate:2},/no such file/],[{fail:true},{candidate:1},/could not download this file \(HTTP 403\)/]]){
+test('fetch rejects login and error pages, empty or partial replies and executables', async () => {
+    for (const options of [{head:'\uFEFF <!-- hello --> <html><form>'},{head:'<title>Login</title>'},
+        {head:'<?xml version="1.0"?><Error><Code>AccessDenied'}, {head:'{"error":"denied"}'},
+        {head:'please sign in'}, {head:'\x7fELF'}, {head:'MZ'}, {head:'',bytes:0}, {status:206},
+        {mimeType:'text/html',head:'sign in'}]) {
         const c=fetchContext(options);
-        await assert.rejects(c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,...request},'job'),pattern);
-        assert.equal(c.uploads.length,0);
+        await assert.rejects(fetchJob(c),/page|empty|executable|HTTP 206/);
+        assert.equal(c.uploads.length,0);assert.equal(c.keepAlive,0);
     }
+    const split=new ReadableStream({start(r){for(const part of ['  <ht','ml>'])r.enqueue(Buffer.from(part));r.close();}});
+    await assert.rejects(fetchJob(fetchContext({body:split})),/page/);
+    await assert.rejects(fetchJob(fetchContext({status:403})),/HTTP 403/);
+    const mismatch=fetchContext({headers:{'Content-Length':'12'}});
+    await assert.rejects(fetchJob(mismatch),/incomplete file/);
+    await assert.rejects(fetchJob(fetchContext(),{candidate:2}),/no such file/);
 });
 
-test('fetch takes a nameless download for a PDF by its first bytes only', async () => {
-    // The fixture's citation PDF URL has no extension, and the server names no type.
+test('an idle fetch aborts the response and releases the worker',async()=>{
+    const c=fetchContext({body:new ReadableStream()});
+    const job=fetchJob(c);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(c.keepAlive,1);
+    // The job pings an extension API itself, since the shared keep-alive stops after an hour.
+    const ping=c.intervals.find(Boolean);
+    assert.equal(ping?.ms,20000);ping.callback();assert.equal(c.pings,1);
+    c.timers.find(Boolean)();
+    await assert.rejects(job,/stalled/);
+    assert.equal(c.signal.aborted,true);
+    assert.equal(c.keepAlive,0);
+    assert.equal(c.intervals.find(Boolean),undefined);
+});
+
+test('candidate formats are open, names ignore query strings, and citation PDFs need a signature',async()=>{
+    for (const [name,type,head] of [['model.oddtype','','data'],['run.R','text/plain','print(1)'],
+        ['demo.py','application/octet-stream','#!/usr/bin/python'],['movie.mp4','video/mp4','ftyp'],
+        ['input.tar.gz','application/x-gzip','archive'],['raw.json','application/json','{"time":42}']]) {
+        const c=fetchContext({mimeType:type,head});
+        c.document=fakeDocument({links:[['Supplementary data','https://files.example/'+name+'?key=secret.zip']]});
+        const result=await fetchJob(c);
+        assert.equal(result.name,name);assert.ok(!JSON.stringify(result).includes('secret'));
+    }
+    const c=fetchContext({mimeType:'',head:'data'});
+    c.document=fakeDocument({links:[['Supplementary data','https://files.example/data?key=secret.zip']]});
+    assert.equal((await fetchJob(c)).name,'supplementary.bin');
+    c.document=fakeDocument({links:[['Supplementary data','https://files.example/data.lnk']]});
+    await assert.rejects(fetchJob(c),/shortcut/);
     for(const mimeType of ['application/octet-stream','']){
-        const c=fetchContext({mimeType,head:'%PDF-1.7'});
-        const result=await c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,pdf:true},'job-pdf');
-        assert.equal(result.ok,true);assert.equal(result.contentType,'application/pdf');
-        assert.equal(c.uploads[0].headers['Content-Type'],'application/pdf');assert.equal(c.uploads[0].headers['X-File-Name'],'article.pdf');
+        const pdf=fetchContext({mimeType});
+        const result=await fetchJob(pdf,{pdf:true});
+        assert.equal(result.contentType,'application/pdf');assert.equal(result.name,'article.pdf');
+        assert.ok(!JSON.stringify(result).includes('secret'));
     }
-    for(const [options,pattern] of [[{mimeType:'application/octet-stream',head:'<html>'},/application\/octet-stream, not a document/],
-            [{mimeType:'text/html',head:'<!DOCTYPE html>'},/text\/html, not a document/],[{mimeType:'application/octet-stream',bytes:4,head:'%PDF'},/application\/octet-stream/]]){
-        const c=fetchContext(options);
-        await assert.rejects(c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,pdf:true},'job-pdf'),pattern);
-        assert.equal(c.uploads.length,0);
-    }
+    await assert.rejects(fetchJob(fetchContext({head:'%PDF',bytes:4}),{pdf:true}),/expected PDF/);
 });
 
 test('find lists the links that hold the phrase, and fetch takes one of them', async () => {
@@ -570,7 +631,7 @@ test('find lists the links that hold the phrase, and fetch takes one of them', a
     assert.deepEqual((await c.Zotero.BrowserBridge.execute({action:'read',tab_id:9})).page.supplementary.length,0);
     const result=await c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,text:'Figure S',candidate:0},'job-find');
     assert.equal(result.ok,true);assert.equal(c.fetched[0].url,links[0][1]);
-    assert.equal(c.uploads[0].headers['X-File-Name'],'10544_2013_9808_Fig1.pdf');
+    assert.equal(result.name,'10544_2013_9808_Fig1.pdf');
     await assert.rejects(c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,text:'Figure S',candidate:3},'job-find'),/no such file/);
     await assert.rejects(c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,candidate:0},'job-find'),/no such file/);
     const many=tabPageContext({links:Array.from({length:12},(_,i)=>['Video S'+i,'https://files.example/v/'+i])});
@@ -584,18 +645,21 @@ test('fetch takes a type the server names its own way by the extension and the f
     const c=fetchContext({mimeType:'application/word',head:zip});
     const result=await c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,candidate:0},'job-word');
     assert.equal(result.ok,true);assert.equal(result.contentType,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-    assert.equal(c.uploads[0].headers['X-File-Name'],'adfm202312345-sup-0001-SuppMat.docx');
+    assert.equal(result.name,'adfm202312345-sup-0001-SuppMat.docx');
     // A ZIP container behind a link without an extension is kept as an archive.
     const bare=fetchContext({mimeType:'application/octet-stream',head:zip});
     bare.document=fakeDocument({links:[['Supplementary ZIP-Document','https://journal.example/2073-4360/12/4/875/s1']]});
     const archive=await bare.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,candidate:0},'job-zip');
-    assert.equal(archive.contentType,'application/zip');assert.equal(bare.uploads[0].headers['X-File-Name'],'supplementary.zip');
-    // Without the format's first bytes, or with an extension of another format, the type stays refused.
-    for(const [options,request] of [[{mimeType:'application/word',head:'<html><body>'},{candidate:0}],
-            [{mimeType:'application/word',head:zip},{candidate:1}],[{mimeType:'video/mp4',head:'\x00\x00\x00\x18ftyp'},{candidate:0}]]){
-        const refused=fetchContext(options);
-        await assert.rejects(refused.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,...request},'job-word'),/not a document or data file/);
-        assert.equal(refused.uploads.length,0);
+    assert.equal(archive.contentType,'application/zip');assert.equal(archive.name,'supplementary.zip');
+    // A ZIP-based type that the server declares stays that type when the link names no file,
+    // also behind a PLOS DOI, whose ".s001" ending is no file extension.
+    const sheetType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    for(const [href,type,name] of [['https://files.example/ndownloader/files/12345',sheetType,'supplementary.xlsx'],
+            ['https://doi.org/10.1371/journal.pone.0115069.s001',result.contentType,'supplementary.docx']]){
+        const typed=fetchContext({mimeType:type,head:zip});
+        typed.document=fakeDocument({links:[['Supplementary file',href]]});
+        const file=await fetchJob(typed);
+        assert.equal(file.contentType,type);assert.equal(file.name,name);
     }
 });
 
@@ -639,14 +703,12 @@ test('returned text and referrers do not carry query strings', async () => {
     assert.match(found.excerpts[0],/https:\/\/files\.example\/supplementary\/data\.zip now/);
     assert.ok(!/secret/.test(JSON.stringify([read,found])));
     // fetch sends another site only the page's origin, and the PDF URL whole.
-    c.tab.url='https://journal.example/doi/10.1/x?session=tabsecret';const seen=[];
-    c.Zotero.ItemSaver={_fetchAttachment:async attachment=>{seen.push({...attachment});attachment.mimeType='application/pdf';return new ArrayBuffer(4);}};
-    c.fetch=async(url,options)=>brokerReply('t'.repeat(40),options.headers,200,'{}');
-    c.Zotero.BrowserBridge._config={port:1,token:'t'.repeat(40),client:'c'};
+    c.tab.url='https://journal.example/doi/10.1/x?session=tabsecret';
+    mockDownload(c);
     await c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,candidate:0},'job');
     await c.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,pdf:true},'job2');
-    assert.equal(seen[0].referrer,'https://journal.example/');
-    assert.equal(seen[1].url,'https://cdn.example/p.pdf?sig='+'s'.repeat(1000));
+    assert.equal(c.rules[0][0].value,'https://journal.example/');
+    assert.equal(c.fetched[1].url,'https://cdn.example/p.pdf?sig='+'s'.repeat(1000));
 });
 
 test('an unknown tab ID is reported as such', async () => {

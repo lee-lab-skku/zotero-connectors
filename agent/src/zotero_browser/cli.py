@@ -3,12 +3,14 @@
 Every JSON response is one object on stdout with ``ok``, ``command`` and
 ``schema``; successes carry ``data`` and failures carry ``error``. A failed
 save keeps its partial receipt under ``data`` as well, because metadata may
-already exist in Zotero.
+already exist in Zotero. A failed move keeps the download receipt so the
+caller can locate the broker's copy.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -49,7 +51,7 @@ def _json_mode(args) -> bool:
 
 
 def _fail(args, result, message, code):
-    """Report a failure while keeping any partial save receipt."""
+    """Report a failure while keeping the broker's receipt."""
     if _json_mode(args):
         payload = envelope(ok=False, error=message, code=code)
         payload["data"] = result
@@ -70,13 +72,32 @@ def _move(source, folder):
     """Move a fetched file into the caller's folder without replacing a file there."""
     folder = Path(folder).expanduser()
     if not folder.is_dir():
-        raise BridgeError(f"--out must be an existing folder; the file stays at {source}")
+        raise BridgeError("--out must be an existing folder")
     name = Path(source).name.split("-", 1)[-1]
     target = folder / name
     stem, suffix, n = target.stem, target.suffix, 1
-    while target.exists():
-        target, n = folder / f"{stem}-{n}{suffix}", n + 1
-    shutil.move(source, target)
+    while True:
+        try:
+            os.link(source, target)
+        except FileExistsError:
+            target, n = folder / f"{stem}-{n}{suffix}", n + 1
+            continue
+        except OSError:
+            # Cross-device move or a filesystem without links. Exclusive
+            # creation also protects dangling symlinks and concurrent writers.
+            try:
+                output = open(target, "xb", opener=lambda p, flags: os.open(p, flags, 0o600))
+            except FileExistsError:
+                target, n = folder / f"{stem}-{n}{suffix}", n + 1
+                continue
+            try:
+                with output, open(source, "rb") as src:
+                    shutil.copyfileobj(src, output, 1024 * 1024)
+            except BaseException:
+                target.unlink(missing_ok=True)
+                raise
+        break
+    Path(source).unlink()
     return str(target)
 
 
@@ -149,8 +170,16 @@ def run(args):
             request["close_on_success"] = args.close_on_success
             request["ready_timeout"] = args.ready_timeout
         result = client.run(request, args.timeout)
-        if args.action == "fetch" and args.out and result.get("result", {}).get("file"):
-            result["result"]["file"]["path"] = _move(result["result"]["file"]["path"], args.out)
+        if args.action == "fetch" and args.out and result["result"].get("ok") and result["result"].get("file"):
+            file = result["result"]["file"]
+            try:
+                file["path"] = _move(file["path"], args.out)
+            except (OSError, RuntimeError) as exc:
+                message = (f"Download succeeded but the move to --out failed ({exc}). "
+                           f"Check the broker file at {file['path']}")
+                if not _json_mode(args):
+                    raise BridgeError(message) from exc
+                _fail(args, result, message, "browser_output_failed")
     if result.get("result", {}).get("ok") is False:
         _fail(args, result, result["result"].get("error", "Browser save failed"), "browser_save_failed")
     _out(args, result)
@@ -200,6 +229,8 @@ def build_parser() -> argparse.ArgumentParser:
         if action in ("inspect", "read", "find", "fetch", "focus", "hide", "close"):
             bp.add_argument("--tab-id", type=int, required=True)
         if action == "fetch":
+            bp.description = ("Stream a listed file through the paired browser without opening or attaching it. "
+                              "For large files increase --timeout or recover the job with result.")
             which = bp.add_mutually_exclusive_group(required=True)
             which.add_argument("--candidate", type=int, help="Index into read's supplementary list, or with --find into find's links, from 0")
             which.add_argument("--pdf", action="store_true", help="The page's citation_pdf_url")

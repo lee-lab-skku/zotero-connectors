@@ -175,7 +175,7 @@ Zotero.WebRequestIntercept = {
 	
 	_activeRuleIDs: new Set(),
 	
-	replaceHeadersDNR: async function(url, headers) {
+	replaceHeadersDNR: async function(url, headers, exactOrigin = false) {
 		const requestHeaders = headers.map((headerObj) => {
 			if (headerObj.name.toLowerCase() === 'cookie') {
 				// Chrome bug: 'append' op is checked against an allow-list and fails if header name is not lowercase
@@ -194,7 +194,7 @@ Zotero.WebRequestIntercept = {
 				resourceTypes: ['xmlhttprequest'],
 				initiatorDomains: [new URL(browser.runtime.getURL('')).hostname],
 				// Don't send modified headers (e.g. cookies) to other domains on redirect
-				urlFilter: `||${new URL(url).hostname}^`,
+				urlFilter: exactOrigin ? `|${new URL(url).origin}/` : `||${new URL(url).hostname}^`,
 			}
 		}];
 		// Keep the service worker alive while the rule is active
@@ -213,7 +213,7 @@ Zotero.WebRequestIntercept = {
 					Zotero.logError(e);
 				}
 			}, 60000);
-			Zotero.debug(`HTTP: Added a DNR rule to change headers for ${url} to ${JSON.stringify(headers)}`);
+			Zotero.debug("HTTP: Added a DNR rule to change request headers");
 		}
 		catch (e) {
 			Zotero.logError(e);

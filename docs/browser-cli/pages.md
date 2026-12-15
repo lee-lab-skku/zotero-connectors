@@ -2,7 +2,7 @@
 
 This reference covers the commands that work with publication pages and their tabs, for agents and developers.
 It covers opening, showing, hiding and closing tabs and windows, and reading, searching and fetching from a page.
-`read`, `find`, `fetch`, `hide` and `close` need a Connector from the same commit; an older one answers them with a generic "Browser save failed" error, although nothing was saved.
+`read`, `find`, `hide` and `close` need a Connector from the same commit; an older one answers them with a generic "Browser save failed" error, although nothing was saved.
 
 ## Opening, showing and hiding tabs
 
@@ -103,33 +103,46 @@ Use it on publication tabs; in a profile that also holds personal tabs, a wrong 
 `zotero-browser fetch --tab-id ID --candidate N` downloads the file behind entry `N`, counted from 0, of the tab's `read` supplementary list.
 `--pdf` downloads the page's `citation_pdf_url` instead.
 With `--find TEXT`, `--candidate N` counts in the `links` that `find TEXT` returns for the tab, which reaches a file that the pattern of `read` does not know.
-The pattern therefore need not name every publisher: a file that `find` shows as a link can be fetched.
+The caller supplies an index, never a URL.
+Someone with the pairing token can still open a page with arbitrary links, so keep the token private.
 
 `fetch` reads the page again and downloads the full link, so an entry with `hasQuery: true` can still be fetched.
 Its index therefore counts in the list as the page holds it when `fetch` runs.
 
-The browser downloads it with its own cookies, as the Connector downloads PDFs, and then sends the whole file to the broker.
-Another site receives only the page's origin as referrer, as in Connector saves.
-The downloaded file is accepted, stored and reported as follows:
+Check the publisher's description before choosing a candidate, including links to other hosts.
+The browser sends its own cookies and gives another site only the page's origin as referrer.
+It never opens a bot-protection window for this download.
+Update the command, broker and extension together for streaming downloads and reload the extension.
+The Connector handles responses as follows.
 
-- **What is accepted**: PDF, Word, Excel, PowerPoint, CSV, plain text and ZIP files, non-empty and at most 50 MB.
-  An HTML page, a video or another type is refused, and nothing is stored.
-  A download's type is recognized by these rules:
-  - A server's `application/octet-stream` is taken as the type that the link's file extension names.
-  - A download of another or no stated type is taken as a PDF when it starts with the PDF signature.
-  - A server may name a type its own way, such as `application/word` for a `.docx`.
-    Such a type is taken as the type of the link's extension when the file starts with that format's signature.
-  - A ZIP container behind a link without an extension is kept as a ZIP file.
-- **Where it goes**: The broker writes it, readable by the owner only, under `~/.cache/zotero-browser/files`, or `serve --file-dir`.
-  `--out DIR` moves it into an existing folder, adding a number instead of replacing a file of the same name.
-- **What is reported**: `file` with the path, name, size, SHA-256 and content type, all recorded by the broker, plus the link's `source` without its query string.
+- **Supplementary files** can include videos, archives, source code and unfamiliar formats.
+  The server's media type helps identify a file and may be missing or wrong.
+  A citation download with `--pdf` must start with `%PDF-`.
+- **Refusals** include empty and partial responses, HTTP errors and recognizable HTML, sign-in and error pages.
+  The Connector reports the HTTP status when a server refuses the download.
+  It also rejects common executable signatures and names associated with executables, installers and shortcuts.
+  These checks can miss a misleading response or reject legitimate data.
+- **Handling** leaves the bytes untouched.
+  The command never runs, extracts or attaches a download.
+  Check its content before using a separate library tool to attach it, and follow the library's policy for videos.
 
-The caller names an entry of `read` or of `find` rather than a URL, so `fetch` downloads only what an open page links to.
-This narrows a mistake, not a token holder, who can open a page of its own that links anywhere; the token's signatures are what protect the bridge.
-Bot-protection fallbacks that open a window are not used; a refused download fails with its HTTP status.
+The browser streams the file through the broker without a fixed file size limit.
+Allow enough free space for the download in the broker's folder and for a copy if `--out` crosses filesystems.
+The Connector stops after two minutes without a chunk acknowledgement.
+For a slow transfer, increase `--timeout` or use `zotero-browser result JOB_ID` after a CLI timeout.
+The broker keeps working after the CLI stops waiting, so a late file stays in its folder even with `--out`.
 
-The file name comes from the link text when that is a file name, as on Wiley's download links, else from the URL.
-When neither gives one, the file is named `article.pdf` for `--pdf` and `supplementary` with the type's extension otherwise.
-The command neither attaches the file nor removes it.
-Attach it with a library tool, such as `zotero-cli attach`, to the item that the tool finds, and delete it afterwards.
-The Connector cannot attach a file to an existing item, as [the design](../design.md#reading-pages-through-the-browser) explains.
+Once the download succeeds, the receipt identifies the file even if a later move fails.
+
+- **Receipt** fields in `data.result.file` give the path, name, size in bytes, SHA-256 and content type.
+  `data.result.source` omits the query and fragment.
+- **Storage** defaults to a private file under `~/.cache/zotero-browser/files` or `serve --file-dir`.
+  `--out DIR` moves it to an existing directory and adds a number on a name collision.
+- **Move failure** makes the command exit with status 1 and report the broker's file path.
+  In JSON, `error.code` is `browser_output_failed` and `data` retains the successful download receipt.
+  Check both locations before moving the file yourself, since the destination copy may already be complete.
+
+The name comes from a filename in the link text or URL path, sanitized for local storage.
+Fallback names include `article.pdf` for the citation PDF and `supplementary.bin` for unknown types.
+Delete the file when finished.
+[The design](../design.md#reading-pages-through-the-browser) explains the limits of page selection and attachment.

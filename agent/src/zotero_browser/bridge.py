@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import math
 import os
 import re
@@ -130,12 +131,6 @@ class Upload:
         return {"path": str(target), "name": name, "size": self.size, "sha256": digest,
                 "contentType": result["contentType"]}
 
-    def discard(self):
-        try:
-            self.stream.close()
-        finally:
-            self.path.unlink(missing_ok=True)
-
 
 class Broker:
     def __init__(self, file_dir=DEFAULT_FILE_DIR):
@@ -143,6 +138,7 @@ class Broker:
         self.lock = threading.RLock()
         self.id = str(uuid.uuid4())
         self.jobs: dict[str, dict] = {}
+        self.cleanup_pending: list[Path] = []
         self.client = None
         self.fetch_stream = False
         self.last_seen = 0.0
@@ -290,7 +286,7 @@ class Broker:
                 # Preserve the original signed receipt for a lost acknowledgement.
                 job["receipt"] = result
                 result = {k: v for k, v in result.items() if k not in ("file", "name", "sha256")}
-                upload = job.pop("upload", None)
+                upload = job.get("upload")
                 try:
                     if result["ok"]:
                         if not upload:
@@ -300,23 +296,45 @@ class Broker:
                     result = {"ok": False, "error": str(exc)}
                 except OSError:
                     result = {"ok": False, "error": "Broker could not finalize the download"}
-                finally:
-                    if upload:
-                        upload.discard()
             job.update(state="done", result=result)
+            if upload := job.pop("upload", None):
+                self._discard(upload)
             return self._view(job)
+
+    def _discard(self, upload):
+        # A temporary file may be busy even after the final link exists.
+        # Its removal must not change a receipt or stop the server's idle loop.
+        try:
+            upload.stream.close()
+        except OSError:
+            logging.warning("Could not close temporary download %s", upload.path.name)
+        try:
+            upload.path.unlink(missing_ok=True)
+        except OSError:
+            self.cleanup_pending.append(upload.path)
 
     def _abort(self, job, message):
         job.update(state="done", result={"ok": False, "error": message})
         if upload := job.pop("upload", None):
-            upload.discard()
+            self._discard(upload)
+
+    def _retry_cleanup(self):
+        for path in self.cleanup_pending:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                logging.warning("Could not remove temporary download %s", path.name)
+        self.cleanup_pending.clear()
 
     def expire_uploads(self, *, closing=False):
         with self.lock:
+            self._retry_cleanup()
             for job in self.jobs.values():
                 upload = job.get("upload")
                 if upload and (closing or time.monotonic() - upload.updated > UPLOAD_IDLE):
                     self._abort(job, "Download interrupted before completion")
+            if closing:
+                self._retry_cleanup()
 
     def store_chunk(self, job_id, client, offset, body):
         # The HTTP handler reads and authenticates a bounded chunk before

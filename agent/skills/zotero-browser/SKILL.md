@@ -182,6 +182,7 @@ The steps come with these conditions:
 - **Large files** stream without a fixed size limit.
   Check disk space and raise `--timeout` for slow transfers.
   After a timeout use `result JOB_ID` to recover the broker's file, even if the original command specified `--out`.
+  If `--out` fails with `browser_output_failed`, check `data.result.file.path` and the destination for a complete copy before downloading again.
 - **Attachment** depends on the request and the library's policy.
   Leave unrequested videos alone and follow the library's procedure for requested ones.
   For a verified document, use `zotero-cli attach ITEM_KEY --file PATH` with `data.result.file.path`.

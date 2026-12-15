@@ -117,10 +117,15 @@ The Connector stops after two minutes without a chunk acknowledgement.
 For a slow transfer, increase `--timeout` or use `zotero-browser result JOB_ID` after a CLI timeout.
 The broker keeps working after the CLI stops waiting, so a late file stays in its folder even with `--out`.
 
-On success, `data.result.file` reports the path, name, size in bytes, SHA-256 and content type.
-`data.result.source` omits the query and fragment.
-The broker stores a private file under `~/.cache/zotero-browser/files` or `serve --file-dir`.
-`--out DIR` moves it to an existing directory and adds a number on a name collision.
+Once the download succeeds, the receipt identifies the file even if a later move fails.
+
+- **Receipt** fields in `data.result.file` give the path, name, size in bytes, SHA-256 and content type.
+  `data.result.source` omits the query and fragment.
+- **Storage** defaults to a private file under `~/.cache/zotero-browser/files` or `serve --file-dir`.
+  `--out DIR` moves it to an existing directory and adds a number on a name collision.
+- **Move failure** makes the command exit with status 1 and report the broker's file path.
+  In JSON, `error.code` is `browser_output_failed` and `data` retains the successful download receipt.
+  Check both locations before moving the file yourself, since the destination copy may already be complete.
 
 The name comes from a filename in the link text or URL path, sanitized for local storage.
 Fallback names include `article.pdf` for the citation PDF and `supplementary.bin` for unknown types.

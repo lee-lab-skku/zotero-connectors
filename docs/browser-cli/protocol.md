@@ -56,7 +56,9 @@ Downloads use the following safeguards.
 - **Completion** requires the Connector to check the proof and length and include the final values, name and media type in its signed result.
   The broker verifies the receipt and links the completed file into place without overwriting another file.
 - **Cleanup** removes partial files on failure, orderly broker shutdown or three minutes without an upload.
-  An abrupt process kill can leave a private `.part` file.
+  If removal fails, the broker retries once and logs the temporary filename if the retry fails.
+  A persistent error or an abrupt process kill can leave a private `.part` file.
+  Cleanup errors leave the job result unchanged.
   A CLI timeout only ends the caller's wait, as [Fetching supplementary files](pages.md#fetching-supplementary-files) explains.
 
 The CLI submits `/jobs`, the extension claims work through `/poll` and acknowledges `/jobs/ID`.

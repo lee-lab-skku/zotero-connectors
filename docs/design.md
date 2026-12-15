@@ -95,6 +95,7 @@ Large supplements travel in bounded, signed chunks so the browser and broker nee
 The broker checks disk space and the next byte offset and acknowledges each chunk with the running SHA-256.
 Only a signed success receipt confirming the final length and digest turns the private partial file into a download.
 A progress timeout bounds stalls while allowing long transfers.
+To prevent repeat downloads, the broker and command preserve the receipt if removing the temporary name or moving the file fails.
 
 The Connector cannot attach a file to an existing item.
 Zotero's connector server lets attachment requests reach only items of the same save session, so a library tool attaches what `fetch` downloads.

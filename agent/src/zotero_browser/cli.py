@@ -3,7 +3,8 @@
 Every JSON response is one object on stdout with ``ok``, ``command`` and
 ``schema``; successes carry ``data`` and failures carry ``error``. A failed
 save keeps its partial receipt under ``data`` as well, because metadata may
-already exist in Zotero.
+already exist in Zotero. A failed move keeps the download receipt so the
+caller can locate the broker's copy.
 """
 from __future__ import annotations
 
@@ -50,7 +51,7 @@ def _json_mode(args) -> bool:
 
 
 def _fail(args, result, message, code):
-    """Report a failure while keeping any partial save receipt."""
+    """Report a failure while keeping the broker's receipt."""
     if _json_mode(args):
         payload = envelope(ok=False, error=message, code=code)
         payload["data"] = result
@@ -71,7 +72,7 @@ def _move(source, folder):
     """Move a fetched file into the caller's folder without replacing a file there."""
     folder = Path(folder).expanduser()
     if not folder.is_dir():
-        raise BridgeError(f"--out must be an existing folder; the file stays at {source}")
+        raise BridgeError("--out must be an existing folder")
     name = Path(source).name.split("-", 1)[-1]
     target = folder / name
     stem, suffix, n = target.stem, target.suffix, 1
@@ -170,7 +171,15 @@ def run(args):
             request["ready_timeout"] = args.ready_timeout
         result = client.run(request, args.timeout)
         if args.action == "fetch" and args.out and result["result"].get("ok") and result["result"].get("file"):
-            result["result"]["file"]["path"] = _move(result["result"]["file"]["path"], args.out)
+            file = result["result"]["file"]
+            try:
+                file["path"] = _move(file["path"], args.out)
+            except (OSError, RuntimeError) as exc:
+                message = (f"Download succeeded but the move to --out failed ({exc}). "
+                           f"Check the broker file at {file['path']}")
+                if not _json_mode(args):
+                    raise BridgeError(message) from exc
+                _fail(args, result, message, "browser_output_failed")
     if result.get("result", {}).get("ok") is False:
         _fail(args, result, result["result"].get("error", "Browser save failed"), "browser_save_failed")
     _out(args, result)

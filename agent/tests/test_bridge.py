@@ -370,6 +370,64 @@ class BrowserBridgeTests(unittest.TestCase):
             self.assertFalse(self.client.wait(job, 1)["result"]["ok"])
             self.assertEqual(list(Path(self.files.name).iterdir()), [])
 
+    def test_cleanup_error_preserves_completed_download_and_repeated_receipt(self):
+        from unittest.mock import patch
+
+        job = self.claim_fetch()
+        ack = self.put_chunk(job, b"video")
+        receipt = {"client": "extension-one", "result": {
+            "ok": True, **ack, "name": "movie.mp4", "contentType": "video/mp4"}}
+        unlink = Path.unlink
+        attempts = []
+
+        def busy_once(path, **kwargs):
+            attempts.append(path)
+            if len(attempts) == 1:
+                raise PermissionError("file in use")
+            unlink(path, **kwargs)
+
+        with patch.object(Path, "unlink", busy_once):
+            result = self.client.request("/jobs/" + job, receipt)
+            self.assertEqual(self.client.request("/jobs/" + job, receipt), result)
+            self.assertNotIn("upload", result)
+            self.server.service_actions()
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0], attempts[1])
+        self.assertEqual(self.client.wait(job, 1), result)
+        stored = Path(result["result"]["file"]["path"])
+        self.assertEqual(stored.read_bytes(), b"video")
+        self.assertEqual(list(Path(self.files.name).iterdir()), [stored])
+
+    def test_cleanup_error_during_expiry_does_not_stop_service(self):
+        from unittest.mock import patch
+
+        job = self.claim_fetch()
+        self.put_chunk(job, b"partial")
+        broker = self.server.broker
+        with broker.lock:
+            broker.jobs[job]["upload"].updated -= 200
+            with patch.object(Path, "unlink", side_effect=PermissionError("file in use")):
+                self.server.service_actions()
+            self.server.service_actions()
+        self.assertIn("interrupted", self.client.wait(job, 1)["result"]["error"])
+        self.assertEqual(list(Path(self.files.name).iterdir()), [])
+        self.claim_fetch()
+
+    def test_cleanup_error_on_shutdown_warns_once_after_retry(self):
+        from unittest.mock import patch
+
+        job = self.claim_fetch()
+        self.put_chunk(job, b"partial")
+        partial, = Path(self.files.name).iterdir()
+        self.server.shutdown()
+        with patch.object(Path, "unlink", side_effect=PermissionError("busy")) as unlink:
+            with self.assertLogs(level="WARNING") as logs:
+                self.server.server_close()
+        self.assertEqual(unlink.call_count, 2)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn(partial.name, logs.output[0])
+        self.assertFalse(self.server.broker.get(job)["result"]["ok"])
+
     def test_portable_download_names(self):
         self.assertEqual(_safe_name("COM1.csv"), "_COM1.csv")
         self.assertEqual(_safe_name("nul.txt."), "_nul.txt")
@@ -506,6 +564,37 @@ class BrowserBatchTests(unittest.TestCase):
 
 
 class BrowserOptionTests(unittest.TestCase):
+    def test_output_failure_preserves_download_receipt(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+
+        from zotero_browser.cli import main
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "12345678-movie.mp4"
+            source.write_bytes(b"movie")
+            receipt = {"id": "download-job", "state": "done", "result": {"ok": True, "file": {
+                "path": str(source), "sha256": hashlib.sha256(b"movie").hexdigest()}}}
+            args = ["fetch", "--tab-id", "3", "--candidate", "0", "--out", folder]
+            with patch("zotero_browser.cli.read_token", return_value="test"), patch("zotero_browser.cli.BridgeClient") as client:
+                client.return_value.run.return_value = receipt
+                with patch("os.link", side_effect=OSError("cross device")), patch(
+                        "shutil.copyfileobj", side_effect=OSError("disk full")):
+                    with redirect_stdout(StringIO()) as output, self.assertRaises(SystemExit) as error:
+                        main(["--json", *args])
+                    self.assertEqual(error.exception.code, 1)
+                    payload = json.loads(output.getvalue())
+                    self.assertFalse(payload["ok"])
+                    self.assertEqual(payload["data"], receipt)
+                    self.assertEqual(payload["error"]["code"], "browser_output_failed")
+                    self.assertIn("disk full", payload["error"]["message"])
+                    with redirect_stderr(StringIO()) as stderr, self.assertRaises(SystemExit):
+                        main(args)
+                    self.assertIn(str(source), stderr.getvalue())
+                    self.assertIn("disk full", stderr.getvalue())
+            self.assertEqual(list(Path(folder).iterdir()), [source])
+            self.assertEqual(source.read_bytes(), b"movie")
+
     def test_destination_batch_drops_initial_guard_after_first_paper(self):
         from unittest.mock import Mock, patch
 

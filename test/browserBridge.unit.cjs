@@ -524,6 +524,16 @@ test('fetch takes a type the server names its own way by the extension and the f
     bare.document=fakeDocument({links:[['Supplementary ZIP-Document','https://journal.example/2073-4360/12/4/875/s1']]});
     const archive=await bare.Zotero.BrowserBridge.execute({action:'fetch',tab_id:9,candidate:0},'job-zip');
     assert.equal(archive.contentType,'application/zip');assert.equal(archive.name,'supplementary.zip');
+    // A ZIP-based type that the server declares stays that type when the link names no file,
+    // also behind a PLOS DOI, whose ".s001" ending is no file extension.
+    const sheetType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    for(const [href,type,name] of [['https://files.example/ndownloader/files/12345',sheetType,'supplementary.xlsx'],
+            ['https://doi.org/10.1371/journal.pone.0115069.s001',result.contentType,'supplementary.docx']]){
+        const typed=fetchContext({mimeType:type,head:zip});
+        typed.document=fakeDocument({links:[['Supplementary file',href]]});
+        const file=await fetchJob(typed);
+        assert.equal(file.contentType,type);assert.equal(file.name,name);
+    }
 });
 
 test('a URL opens in an inactive tab unless the request asks for the foreground', async () => {

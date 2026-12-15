@@ -170,11 +170,12 @@ Zotero.BrowserBridge = new class {
 		if (pdf && !isPDF) throw new Error('Connector expected PDF content for the citation PDF');
 
 		// Never derive names from query parameters or redirects, which can carry credentials.
+		// A PLOS file DOI ends in ".s001", which read's pattern matches and which names no file type.
 		let path = url.pathname.split('/').pop();
 		try { path = decodeURIComponent(path); }
 		catch (_) {}
 		const names = [text, path].filter(name => name && !/[\\/:?#<>|*"\x00-\x1f]/.test(name)
-			&& /\.[a-z0-9]{1,20}$/i.test(name));
+			&& /\.[a-z0-9]{1,20}$/i.test(name) && !/\.s\d{3}$/i.test(name));
 		const magic = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 		const signature = bytes.length >= 4 ? magic.getUint32(0) : 0;
 		// Windows launchers, DOS/PE, ELF and Mach-O. Source files remain data.
@@ -187,7 +188,8 @@ Zotero.BrowserBridge = new class {
 		const extension = names[0]?.split('.').pop().toLowerCase();
 		const byExtension = Object.keys(this.FILE_EXTENSIONS).find(key => this.FILE_EXTENSIONS[key] === extension);
 		if (isPDF) type = 'application/pdf';
-		else if (zip && !extension) type = 'application/zip';
+		// A nameless ZIP container is an archive, unless the server names a format built on one.
+		else if (zip && !extension && !['docx', 'xlsx', 'pptx', 'zip'].includes(this.FILE_EXTENSIONS[type])) type = 'application/zip';
 		else if (byExtension && (!type || type === 'application/octet-stream'
 				|| (zip && ['docx', 'xlsx', 'pptx'].includes(extension))
 				|| (signature === 0xd0cf11e0 && ['doc', 'xls', 'ppt'].includes(extension)))) {

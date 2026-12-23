@@ -83,6 +83,11 @@ The flags and results behave as follows:
   A failed save can still have created metadata, and its receipt stays under `data`.
   Saving the same tab again only reopens that session (`sessionReused: true`) and saves nothing new.
   To retry, delete that item with the library tool, `close` the tab, and save the URL again with `--url`, which starts a new session.
+- **PDFs from resolvers**: `fromResolver: true` on an attachment means that the browser stored no main PDF and Zotero fetched this one from an open-access or custom source.
+  The save still returns `ok: true`, so read the PDF's first pages to tell the publisher's version from a manuscript; the title "Full Text" also covers an unknown version.
+  Unless it is clearly the publisher's version, report it and leave the choice to the user.
+  The tab stays open, and `fetch --pdf` can download the publisher's PDF once access is restored there.
+  A receipt without the field comes from an older Connector and leaves the route unknown.
 - **Reused sessions**: `sessionReused: true` means the Connector reopened this page's earlier save session, as a second toolbar click does.
   Nothing new was saved, and the receipt is that earlier session's.
 - **Translators**: `translator` names the translator that produced the items.
@@ -217,6 +222,7 @@ Separate `save` calls have no gap, so pace them yourself.
 The report under `data` replaces the single-job `data.result` with these lists:
 
 - **`completed`**: Confirmed saves.
+- **`from_resolver`**: Confirmed saves whose PDF Zotero's resolvers supplied; check each version as for a single save, then `close` its tab.
 - **`deferred`**: Tabs left loading, needing user action or with no translated items, and jobs never started; handle them together after the pass, using `focus` only when the user must act.
 - **`failed`**: Errors, including partial saves that need inspection before any retry.
 - **`unattempted`**: URLs not submitted because the pass stopped.

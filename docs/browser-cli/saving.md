@@ -111,6 +111,11 @@ These parts of a receipt need care when reading it:
   A later translator, such as Embedded Metadata after a site translator, can save different metadata, so verify the item.
 - **Item and attachment IDs**: `connectorItemID` and `connectorAttachmentID` are session-local IDs, **not Zotero item keys**.
 - **Stored PDF**: A stored PDF receipt confirms the Connector's storage operation, not that the file is the complete publisher version.
+- **`fromResolver`**: `true` on an attachment means that the browser stored no main PDF and Zotero fetched this file through its open-access or custom resolvers.
+  The file can be the publisher's version or a manuscript, so read it to tell which.
+  A title such as "Accepted Version" names a manuscript, while "Full Text" covers both a published version and an unknown one.
+  Titles follow Zotero's language.
+  A receipt without the field comes from an older Connector and leaves the route unknown.
 
 Use the existing library tools to inspect the resulting item and read the correct full-text attachment, especially when supplementary PDFs are present.
 
@@ -190,6 +195,7 @@ These rules decide which tabs the option closes:
 - Only a tab created by that very request can be closed, after a confirmed successful receipt.
 - Existing tabs (including a tab retained from an earlier open or failed save) are never automatically closed.
 - Failures, uncertain outcomes and tabs activated, pinned or navigated elsewhere during saving are retained.
+- A save whose PDF came from Zotero's resolvers keeps its tab, with `tab.closeReason: pdf_from_resolver`, because the page can still give the publisher's PDF.
 
 Results expose `tab.createdByRequest`, and when cleanup is requested, `tab.closed` plus a `tab.closeReason` when retained.
 A cleanup failure does not invalidate a successful save; do not repeat the save to retry cleanup.
@@ -207,17 +213,22 @@ It never focuses tabs during the automatic pass.
 The JSON envelope's `data` sorts the papers into these lists, and `stopped: true` marks a pass that ended early:
 
 - **`completed`**: Confirmed saves.
+- **`from_resolver`**: Confirmed saves whose PDF came from [Zotero's resolvers](#results-and-retries), with their tabs left open.
 - **`deferred`**: Completed challenge/loading results, detected multiple-item selectors, translations with no items and jobs the Connector never started.
 - **`failed`**: Errors, terminal partial-save failures and `translator_failed` results.
 - **`unattempted`**: The URLs that a stopped pass never submitted.
 
-Each entry of the first three lists gives the paper's URL with its `job_id` and `result`, or the `error` that ended it.
+Each entry of every list but `unattempted` gives the paper's URL with its `job_id` and `result`, or the `error` that ended it.
 Any incomplete batch returns `ok: false` and exit code 1 while preserving all outcomes.
+Papers under `from_resolver` count as saved and do not make a batch incomplete.
 
 After the pass, review the combined report and handle retained tabs together, using `focus` only when interaction is needed:
 
 - **Several items**: A page with several items is deferred with `state: needs_user_action` before any save starts.
   Save it alone with `save --tab-id ID` and `focus` the tab, so that the user picks its items in the Connector within the [job deadline](#results-and-retries).
+- **PDFs from resolvers**: Read each PDF under `from_resolver` to tell its version, and close the tab once that is settled.
+  To get the publisher's version instead, restore access in the tab and download it with [`fetch --pdf`](pages.md#fetching-supplementary-files).
+  Do not save the paper again, which reopens the same session or creates a second item.
 - **Partial saves**: Do not resubmit a partial save before checking its items and attachments.
 - **Unattempted papers**: Once the cause of the stop is resolved, check the `unattempted` URLs against the library again and submit them in a new batch.
 - **Successful tabs**: User-touched successful tabs remain open; the caller must not close them to force a completely empty success-tab list.

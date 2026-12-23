@@ -533,6 +533,26 @@ class BrowserBatchTests(unittest.TestCase):
                 self.assertTrue(call.args[1]["defer_user_action"])
                 self.assertEqual(call.args[1]["action"], "save")
 
+    def test_batch_lists_pdfs_from_resolvers_apart_from_completed(self):
+        from unittest.mock import Mock, patch
+
+        from zotero_browser.bridge import save_batch
+        client = Mock()
+        client.request.side_effect = lambda path, data=None: {"connected": True} if path == "/status" else {"id": data["url"]}
+
+        def saved(**attachment):
+            return {"ok": True, "items": [{"attachments": [{"mimeType": "application/pdf", "stored": True, **attachment}]}]}
+        # The last receipt has no field, as an older Connector sends it.
+        results = [saved(fromResolver=True, title="Accepted Version"), saved(fromResolver=False), saved()]
+        client.wait.side_effect = [{"result": r} for r in results]
+        urls = [f"https://example.org/{name}" for name in "abc"]
+        with patch("zotero_browser.bridge.time.sleep"):
+            report = save_batch(client, urls, "L4")
+        self.assertEqual([entry["url"] for entry in report["from_resolver"]], urls[:1])
+        self.assertEqual([entry["url"] for entry in report["completed"]], urls[1:])
+        self.assertTrue(report["ok"])
+        self.assertFalse(report["stopped"])
+
     def test_batch_defers_empty_translation_and_continues(self):
         from unittest.mock import Mock, patch
 

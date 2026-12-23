@@ -602,6 +602,10 @@ Zotero.BrowserBridge = new class {
 				result.tab.closed = false;
 				if (!result.ok) result.tab.closeReason = 'save_not_confirmed';
 				else if (context.createdTabId !== result.tab.id) result.tab.closeReason = 'existing_tab';
+				// The page can still give the publisher's PDF, for example after a sign-in.
+				else if (result.items?.some(item => item.attachments?.some(a => a.stored && a.fromResolver))) {
+					result.tab.closeReason = 'pdf_from_resolver';
+				}
 				else {
 					try {
 						const tab = await browser.tabs.get(context.createdTabId);
@@ -755,7 +759,7 @@ Zotero.BrowserBridge = new class {
 		const target = selected.id ? `C${selected.id}` : `L${selected.libraryID}`;
 		if (request.action === 'targets') {
 			return { ok: true, selected: target, libraryID: selected.libraryID,
-				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout', 'hide', 'minimize', 'read', 'find', 'close', 'dom_challenge', 'fetch', 'fetch_stream', 'reload'] };
+				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout', 'hide', 'minimize', 'read', 'find', 'close', 'dom_challenge', 'fetch', 'fetch_stream', 'reload', 'from_resolver'] };
 		}
 		if (request.action !== 'save') throw new Error('Connector does not support this browser action; update and reload it');
 		if (request.target && request.target !== target) {

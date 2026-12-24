@@ -185,11 +185,12 @@ A save that may have reached Zotero is never repeated automatically, because a r
 ### PDFs from Zotero's resolvers
 
 When the browser stores no main PDF, the Connector asks Zotero to find one through its open-access and custom resolvers, as a toolbar save does.
-That PDF can be an accepted or submitted manuscript, and annotations made on it have to be redone once the publisher's version replaces it.
-The receipt therefore marks each attachment that came this way.
+That PDF can be the publisher's version or a manuscript, and either may be all that the reader needs.
+The receipt marks each attachment that came this way, so that the reader knows which one is at hand before citing or annotating it.
 
 - **Route, not version**: Zotero passes the Connector only the attachment's title.
   It gives the same title to a published version and to one whose version is unknown, and the title follows Zotero's language.
+  A title can also be wrong: a repository's copy of a publisher's PDF has arrived as "Submitted Version".
   The Connector therefore reports how the PDF arrived and leaves its version to the caller, who can read the file.
 - **Still a success**: The PDF is stored and may be the publisher's own, so the save keeps `ok: true`.
   A failure would invite a repeat, which can create a second item.

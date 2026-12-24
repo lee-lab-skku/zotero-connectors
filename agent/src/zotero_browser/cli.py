@@ -218,7 +218,7 @@ def build_parser() -> argparse.ArgumentParser:
             bp.add_argument("--foreground", action="store_true", help="Open the URL in the active tab; by default it opens in an inactive tab")
             bp.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
         if action == "save":
-            bp.add_argument("--close-on-success", action="store_true", help="Close this request's background URL tab after confirmed save; preserve failures and user-touched tabs")
+            bp.add_argument("--close-on-success", action="store_true", help="Close this request's background URL tab after confirmed save; preserve failures, user-touched tabs and PDFs from Zotero's resolvers")
             selection = bp.add_mutually_exclusive_group(required=True)
             selection.add_argument("--tab-id", type=int, help="Open browser tab from zotero-browser tabs")
             selection.add_argument("--url", help="Open this publication URL in the paired browser and save it")

@@ -84,9 +84,10 @@ The flags and results behave as follows:
   Saving the same tab again only reopens that session (`sessionReused: true`) and saves nothing new.
   To retry, delete that item with the library tool, `close` the tab, and save the URL again with `--url`, which starts a new session.
 - **PDFs from resolvers**: `fromResolver: true` on an attachment means that the browser stored no main PDF and Zotero fetched this one from an open-access or custom source.
-  The save still returns `ok: true`, so read the PDF's first pages to tell the publisher's version from a manuscript; the title "Full Text" also covers an unknown version.
-  Unless it is clearly the publisher's version, report it and leave the choice to the user.
-  The tab stays open, and `fetch --pdf` can download the publisher's PDF once access is restored there.
+  The save is complete, and the file can be the publisher's version or a manuscript that serves as well.
+  Read its first pages to tell which, because the title can be wrong or leave the version unknown.
+  Unless it is clearly the publisher's version, say which version it is and let the user decide whether it suffices.
+  The tab stays open, so `fetch --pdf` can download the publisher's PDF if it is wanted and access is restored there.
   A receipt without the field comes from an older Connector and leaves the route unknown.
 - **Reused sessions**: `sessionReused: true` means the Connector reopened this page's earlier save session, as a second toolbar click does.
   Nothing new was saved, and the receipt is that earlier session's.

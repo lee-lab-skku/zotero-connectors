@@ -112,9 +112,8 @@ These parts of a receipt need care when reading it:
 - **Item and attachment IDs**: `connectorItemID` and `connectorAttachmentID` are session-local IDs, **not Zotero item keys**.
 - **Stored PDF**: A stored PDF receipt confirms the Connector's storage operation, not that the file is the complete publisher version.
 - **`fromResolver`**: `true` on an attachment means that the browser stored no main PDF and Zotero fetched this file through its open-access or custom resolvers.
-  The file can be the publisher's version or a manuscript, so read it to tell which.
-  A title such as "Accepted Version" names a manuscript, while "Full Text" covers both a published version and an unknown one.
-  Titles follow Zotero's language.
+  The file can be the publisher's version or a manuscript, and either may serve the purpose, so read it to tell which.
+  Its title does not settle that: "Full Text" also covers an unknown version, and a publisher's PDF has arrived as "Submitted Version".
   A receipt without the field comes from an older Connector and leaves the route unknown.
 
 Use the existing library tools to inspect the resulting item and read the correct full-text attachment, especially when supplementary PDFs are present.
@@ -227,7 +226,7 @@ After the pass, review the combined report and handle retained tabs together, us
 - **Several items**: A page with several items is deferred with `state: needs_user_action` before any save starts.
   Save it alone with `save --tab-id ID` and `focus` the tab, so that the user picks its items in the Connector within the [job deadline](#results-and-retries).
 - **PDFs from resolvers**: Read each PDF under `from_resolver` to tell its version, and close the tab once that is settled.
-  To get the publisher's version instead, restore access in the tab and download it with [`fetch --pdf`](pages.md#fetching-supplementary-files).
+  If the publisher's version is wanted instead, restore access in the tab and download it with [`fetch --pdf`](pages.md#fetching-supplementary-files).
   Do not save the paper again, which reopens the same session or creates a second item.
 - **Partial saves**: Do not resubmit a partial save before checking its items and attachments.
 - **Unattempted papers**: Once the cause of the stop is resolved, check the `unattempted` URLs against the library again and submit them in a new batch.

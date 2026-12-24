@@ -82,6 +82,22 @@ test('page receipts track failed, stored and linked attachments separately', () 
     assert.equal(attachments.find(a => a.connectorAttachmentID === 'failed').stored, false);
     assert.equal(attachments.find(a => a.connectorAttachmentID === 'linked').stored, false);
 });
+test('page receipts mark a PDF that Zotero fetched through its resolvers', () => {
+    const c = context();
+    Object.assign(c.Zotero, {Messaging: {sendMessage() {}}, ItemTypes: {getImageSrc() {}}, getString: s => s});
+    vm.runInContext(fs.readFileSync(path.join(root, 'src/common/inject/pageSaving.js'), 'utf8'), c);
+    const page = c.Zotero.PageSaving;
+    page.sessionDetails = {id: 's', items: [{id: 'p', title: 'Paper'}]};
+    const attachment = {id: 'main', parentItem: 'p', title: 'Full Text PDF', mimeType: 'application/pdf'};
+    page._onAttachmentProgress(attachment, 100);
+    assert.equal(page._cliReceipt().items[0].attachments[0].fromResolver, false);
+    // The item saver renames and flags the attachment whose download failed.
+    page._onAttachmentProgress(Object.assign(attachment, {title: 'Accepted Version', isOpenAccess: true}), 100);
+    const [stored] = page._cliReceipt().items[0].attachments;
+    assert.equal(stored.fromResolver, true);
+    assert.equal(stored.stored, true);
+    assert.equal(stored.title, 'Accepted Version');
+});
 
 test('previous receipt from another target cannot be reported as a new group save', async () => {
     const c = context(); c.receipt.target = 'L1';
@@ -166,6 +182,21 @@ test('partial save keeps its background tab and receipt', async () => {
     const result=await c.Zotero.BrowserBridge.execute(backgroundSave);
     assert.equal(result.ok,false);assert.equal(result.tab.closed,false);assert.equal(c.removed,undefined);
     assert.equal(result.sessionID,'session');
+});
+test('a PDF from Zotero\'s resolvers is a success that keeps its created tab', async () => {
+    for (const [attachments, closed] of [
+        [[{mimeType: 'application/pdf', stored: true, fromResolver: true}], false],
+        [[{mimeType: 'application/pdf', stored: true, fromResolver: false}], true],
+        // Only a stored file counts, and an older page script sends no field.
+        [[{mimeType: 'application/pdf', stored: true}, {mimeType: 'application/pdf', stored: false, fromResolver: true}], true],
+    ]) {
+        const c = backgroundContext(); c.receipt.items[0].attachments = attachments;
+        const result = await c.Zotero.BrowserBridge.execute(backgroundSave);
+        assert.equal(result.ok, true);
+        assert.equal(result.tab.closed, closed);
+        assert.equal(result.tab.closeReason, closed ? undefined : 'pdf_from_resolver');
+        assert.equal(c.removed, closed ? 9 : undefined);
+    }
 });
 test('challenge and unknown outcomes retain the created tab ID', async () => {
     const c=backgroundContext();c.tab.title='Just a moment...';

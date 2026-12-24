@@ -557,6 +557,16 @@ class BridgeClient:
             time.sleep(0.25)
 
 
+def _from_resolver(result):
+    """Whether Zotero's resolvers, not the browser, supplied a stored file.
+
+    Connectors that predate the field omit it, so its absence is not evidence
+    that the browser supplied the PDF.
+    """
+    return any(attachment.get("stored") and attachment.get("fromResolver")
+               for item in result.get("items") or [] for attachment in item.get("attachments") or [])
+
+
 def save_batch(client, urls, target=None, interval=2.0, timeout=120, destination=None, ready_timeout=30):
     """Save prechecked new publications, deferring completed attention results.
 
@@ -580,7 +590,7 @@ def save_batch(client, urls, target=None, interval=2.0, timeout=120, destination
                    "require_pdf": True, "defer_user_action": True, "ready_timeout": ready_timeout}
         validator.submit(request)
         requests.append(request)
-    report = {"ok": True, "completed": [], "deferred": [], "failed": [],
+    report = {"ok": True, "completed": [], "from_resolver": [], "deferred": [], "failed": [],
               "unattempted": [], "stopped": False}
     for index, request in enumerate(requests):
         parsed = urlsplit(request["url"])
@@ -596,7 +606,7 @@ def save_batch(client, urls, target=None, interval=2.0, timeout=120, destination
             result = job["result"]
             entry["result"] = result
             if result["ok"]:
-                report["completed"].append(entry)
+                report["from_resolver" if _from_resolver(result) else "completed"].append(entry)
             elif result.get("state") in ("needs_user_action", "loading", "no_items", "not_started"):
                 report["deferred"].append(entry)
             else:

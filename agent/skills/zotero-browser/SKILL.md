@@ -83,6 +83,12 @@ The flags and results behave as follows:
   A failed save can still have created metadata, and its receipt stays under `data`.
   Saving the same tab again only reopens that session (`sessionReused: true`) and saves nothing new.
   To retry, delete that item with the library tool, `close` the tab, and save the URL again with `--url`, which starts a new session.
+- **PDFs from resolvers**: `fromResolver: true` on an attachment means that the browser stored no main PDF and Zotero fetched this one from an open-access or custom source.
+  The save is complete, and the file can be the publisher's version or a manuscript that serves as well.
+  Read its first pages to tell which, because the title can be wrong or leave the version unknown.
+  Unless it is clearly the publisher's version, say which version it is and let the user decide whether it suffices.
+  The tab stays open, so `fetch --pdf` can download the publisher's PDF if it is wanted and access is restored there.
+  A receipt without the field comes from an older Connector and leaves the route unknown.
 - **Reused sessions**: `sessionReused: true` means the Connector reopened this page's earlier save session, as a second toolbar click does.
   Nothing new was saved, and the receipt is that earlier session's.
 - **Translators**: `translator` names the translator that produced the items.
@@ -217,6 +223,7 @@ Separate `save` calls have no gap, so pace them yourself.
 The report under `data` replaces the single-job `data.result` with these lists:
 
 - **`completed`**: Confirmed saves.
+- **`from_resolver`**: Confirmed saves whose PDF Zotero's resolvers supplied; check each version as for a single save, then `close` its tab.
 - **`deferred`**: Tabs left loading, needing user action or with no translated items, and jobs never started; handle them together after the pass, using `focus` only when the user must act.
 - **`failed`**: Errors, including partial saves that need inspection before any retry.
 - **`unattempted`**: URLs not submitted because the pass stopped.

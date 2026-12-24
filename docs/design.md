@@ -182,10 +182,26 @@ A save that may have reached Zotero is never repeated automatically, because a r
 - **Batches**: A batch stops at a timeout, an unknown outcome or a refused translator, because a shared cause would repeat for every paper.
   Holds found before a save starts, such as a challenge or a page still loading, are deferred and handled together after the pass.
 
+### PDFs from Zotero's resolvers
+
+When the browser stores no main PDF, the Connector asks Zotero to find one through its open-access and custom resolvers, as a toolbar save does.
+That PDF can be the publisher's version or a manuscript, and either may be all that the reader needs.
+The receipt marks each attachment that came this way, so that the reader knows which one is at hand before citing or annotating it.
+
+- **Route, not version**: Zotero passes the Connector only the attachment's title.
+  It gives the same title to a published version and to one whose version is unknown, and the title follows Zotero's language.
+  A title can also be wrong: a repository's copy of a publisher's PDF has arrived as "Submitted Version".
+  The Connector therefore reports how the PDF arrived and leaves its version to the caller, who can read the file.
+- **Still a success**: The PDF is stored and may be the publisher's own, so the save keeps `ok: true`.
+  A failure would invite a repeat, which can create a second item.
+- **Set apart**: The tab stays open, because it can still give the publisher's PDF after a sign-in.
+  A batch lists the paper under `from_resolver` rather than `completed`, so that its version is checked.
+
 ### Tab cleanup
 
 A save closes a tab automatically only when asked, with `--close-on-success` or in a batch.
 It then closes only a background tab that the request created, and only after a confirmed save.
+A save whose PDF came from [Zotero's resolvers](#pdfs-from-zoteros-resolvers) keeps its tab as well.
 Other tabs stay, because they can hold a failed save to inspect, a challenge in progress, or a person's work.
 `close` closes a tab on request, once its outcome is settled.
 

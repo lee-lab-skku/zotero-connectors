@@ -147,7 +147,7 @@ Zotero.Utilities.saveWithoutProgressWindow = async function (tab, frameId, optio
 			target: selected.id ? `C${selected.id}` : `L${selected.libraryID}`, items: [{
 			connectorItemID: null, title: data.title, itemType: 'attachment',
 			attachments: [{ connectorAttachmentID: null, title: data.title,
-				mimeType: data.mimeType, stored: true, progress: 100 }]
+				mimeType: data.mimeType, stored: true, progress: 100, fromResolver: false }]
 		}] };
 		tabInfo.isPDF = false;
 	

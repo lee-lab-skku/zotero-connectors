@@ -100,6 +100,8 @@ It does the following:
 
 - Freezes a background tab and checks that another command succeeds while that tab stays inactive.
 - Runs the real translator and attachment pipeline, checks the uploaded bytes and repeat-save behavior, and verifies a PDF failure after metadata creation.
+- Lets the mock Zotero supply a PDF through its resolvers after the publisher refuses it.
+  The save marks that PDF and keeps its tab, and a batch lists it apart.
 - Checks empty translations, refused translator requests, translator fallback and the toolbar's unchanged behavior in those cases.
 - Reports a failed Zotero lookup after a save opened its tab as an unknown outcome with its cause, and saves that tab on retry.
 - Reads and searches a fixture page, fetches a cookie-bound PDF and refuses a landing page.

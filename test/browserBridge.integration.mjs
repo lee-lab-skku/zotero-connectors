@@ -41,7 +41,7 @@ function* movie() {
  yield Buffer.from('fixture video');
  for(let i=0;i<51;i++) yield block;
 }
-let base, uploads=[], saves=[], snapshots=[], citationStatus=429, cookieFetches=0, denyPDF=false, selectedLibrary=4, moves=[], failSelected=false;
+let base, uploads=[], saves=[], snapshots=[], citationStatus=429, cookieFetches=0, denyPDF=false, selectedLibrary=4, moves=[], failSelected=false, resolverTitle=null, resolved=0;
 let sawPartial=false;
 const fake=http.createServer(async(req,res)=>{
  const buffers=[];for await(const b of req)buffers.push(b); const bytes=Buffer.concat(buffers);
@@ -105,7 +105,9 @@ const fake=http.createServer(async(req,res)=>{
  case '/connector/saveItems':saves.push(JSON.parse(bytes));return send({items:JSON.parse(bytes).items},201);
  case '/connector/saveSnapshot':snapshots.push(JSON.parse(bytes));return send({},201);
  case '/connector/saveAttachment':uploads.push(bytes);return send({});
- case '/connector/hasAttachmentResolvers':return send(false);
+ case '/connector/hasAttachmentResolvers':return send(resolverTitle!==null);
+ // Zotero answers with the title of the attachment that it stored itself.
+ case '/connector/saveAttachmentFromResolver':resolved++;res.statusCode=201;res.setHeader('Content-Type','text/plain');res.end(resolverTitle);return;
  case '/connector/getTranslators':return send([]);
  default:return send({});
  }
@@ -312,8 +314,24 @@ try{
  denyPDF=false;
  const batch=await cli(['batch',base+'/paper?batch=1',base+'/paper?batch=2','--target','L4','--interval','0.5','--timeout','30']);
  assert.equal(batch.ok,true);assert.equal(batch.data.completed.length,2);
- assert.ok(batch.data.completed.every(e=>e.result.tab.closed));
+ assert.ok(batch.data.completed.every(e=>e.result.tab.closed && e.result.items[0].attachments[0].fromResolver===false));
  assert.equal(batch.data.deferred.length,0);
+ // When the publisher refuses the PDF, Zotero can store one from its resolvers instead.
+ assert.equal(resolved,0);denyPDF=true;resolverTitle='Accepted Version';const uploadsBeforeResolver=uploads.length;
+ const viaResolver=await cli(['save','--url',base+'/paper?resolver=1','--target','L4','--background','--close-on-success','--timeout','30']);
+ assert.equal(viaResolver.ok,true,JSON.stringify(viaResolver));assert.equal(resolved,1);assert.equal(uploads.length,uploadsBeforeResolver);
+ const [resolverPDF]=viaResolver.data.result.items[0].attachments;
+ assert.equal(resolverPDF.fromResolver,true);assert.equal(resolverPDF.stored,true);assert.equal(resolverPDF.title,'Accepted Version');
+ assert.equal(viaResolver.data.result.tab.closed,false);assert.equal(viaResolver.data.result.tab.closeReason,'pdf_from_resolver');
+ const resolverBatch=await cli(['batch',base+'/paper?resolver=2','--target','L4','--timeout','30']);
+ assert.equal(resolverBatch.ok,true,JSON.stringify(resolverBatch));assert.equal(resolverBatch.code,0);
+ assert.equal(resolverBatch.data.completed.length,0);assert.equal(resolverBatch.data.from_resolver.length,1);
+ assert.equal(resolverBatch.data.from_resolver[0].result.tab.closed,false);
+ denyPDF=false;resolverTitle=null;
+ // The kept tab can still give the publisher's PDF once access is back.
+ const recovered=await cli(['fetch','--tab-id',String(viaResolver.data.result.tab.id),'--pdf']);
+ assert.equal(recovered.ok,true,JSON.stringify(recovered));assert.deepEqual(await fs.readFile(recovered.data.result.file.path),pdf);
+ console.log('PASS: a PDF from Zotero\'s resolvers is marked, keeps its tab and is listed apart in a batch');
  const lateStarted=Date.now();
  const late=await cli(['save','--url',base+'/paper?late=1','--destination','L4','--background','--close-on-success','--ready-timeout','10','--timeout','30']);
  assert.equal(late.ok,true,JSON.stringify(late));assert.equal(late.data.result.tab.closed,true);

@@ -185,7 +185,10 @@ let PageSaving = {
 		details.attachmentProgress[attachment.id] = {
 			connectorAttachmentID: attachment.id, parentItem: attachment.parentItem,
 			title: attachment.title, mimeType: attachment.mimeType,
-			stored: progress === 100 && attachment.snapshot !== false, progress
+			stored: progress === 100 && attachment.snapshot !== false, progress,
+			// Zotero fetched this file through its open-access or custom resolvers
+			// after the browser stored no main PDF. It says nothing about the version.
+			fromResolver: !!attachment.isOpenAccess
 		};
 		const sessionID = details.id;
 		Zotero.Messaging.sendMessage(
@@ -534,7 +537,7 @@ let PageSaving = {
 			this.sessionDetails.items = [{ id: 1, title, itemType: 'attachment' }];
 			this.sessionDetails.attachmentProgress = { standalone: {
 				connectorAttachmentID: null, parentItem: 1, title,
-				mimeType: document.contentType, stored: true, progress: 100
+				mimeType: document.contentType, stored: true, progress: 100, fromResolver: false
 			} };
 			Zotero.Messaging.sendMessage("progressWindow.sessionCreated", { sessionID });
 			progressItem.progress = 100;

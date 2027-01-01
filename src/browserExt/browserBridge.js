@@ -605,8 +605,14 @@ Zotero.BrowserBridge = new class {
 				else {
 					try {
 						const tab = await browser.tabs.get(context.createdTabId);
+						// A person's use of the tab comes first, so that a caller who closes
+						// the tabs kept for resolver PDFs can tell which ones to leave alone.
 						if (context.activated.has(tab.id) || tab.active || tab.pinned || tab.url !== context.savedURL) {
 							result.tab.closeReason = 'tab_changed_or_activated';
+						}
+						// The page can still give the publisher's PDF, for example after a sign-in.
+						else if (result.items?.some(item => item.attachments?.some(a => a.stored && a.fromResolver))) {
+							result.tab.closeReason = 'pdf_from_resolver';
 						}
 						else {
 							await browser.tabs.remove(tab.id);
@@ -755,7 +761,7 @@ Zotero.BrowserBridge = new class {
 		const target = selected.id ? `C${selected.id}` : `L${selected.libraryID}`;
 		if (request.action === 'targets') {
 			return { ok: true, selected: target, libraryID: selected.libraryID,
-				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout', 'hide', 'minimize', 'read', 'find', 'close', 'dom_challenge', 'fetch', 'fetch_stream', 'reload'] };
+				libraryName: selected.libraryName, targets: selected.targets, capabilities: ['destination', 'ready_timeout', 'hide', 'minimize', 'read', 'find', 'close', 'dom_challenge', 'fetch', 'fetch_stream', 'reload', 'from_resolver'] };
 		}
 		if (request.action !== 'save') throw new Error('Connector does not support this browser action; update and reload it');
 		if (request.target && request.target !== target) {

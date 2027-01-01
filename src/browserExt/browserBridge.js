@@ -602,15 +602,17 @@ Zotero.BrowserBridge = new class {
 				result.tab.closed = false;
 				if (!result.ok) result.tab.closeReason = 'save_not_confirmed';
 				else if (context.createdTabId !== result.tab.id) result.tab.closeReason = 'existing_tab';
-				// The page can still give the publisher's PDF, for example after a sign-in.
-				else if (result.items?.some(item => item.attachments?.some(a => a.stored && a.fromResolver))) {
-					result.tab.closeReason = 'pdf_from_resolver';
-				}
 				else {
 					try {
 						const tab = await browser.tabs.get(context.createdTabId);
+						// A person's use of the tab comes first, so that a caller who closes
+						// the tabs kept for resolver PDFs can tell which ones to leave alone.
 						if (context.activated.has(tab.id) || tab.active || tab.pinned || tab.url !== context.savedURL) {
 							result.tab.closeReason = 'tab_changed_or_activated';
+						}
+						// The page can still give the publisher's PDF, for example after a sign-in.
+						else if (result.items?.some(item => item.attachments?.some(a => a.stored && a.fromResolver))) {
+							result.tab.closeReason = 'pdf_from_resolver';
 						}
 						else {
 							await browser.tabs.remove(tab.id);

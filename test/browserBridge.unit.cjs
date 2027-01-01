@@ -198,6 +198,19 @@ test('a PDF from Zotero\'s resolvers is a success that keeps its created tab', a
         assert.equal(c.removed, closed ? 9 : undefined);
     }
 });
+test('a tab that a person used keeps that reason when its PDF came from a resolver', async () => {
+    const c = backgroundContext();
+    c.receipt.items[0].attachments = [{mimeType: 'application/pdf', stored: true, fromResolver: true}];
+    c.Zotero.Connector_Browser.onZoteroButtonElementClick = async () => {
+        for (const f of c.activated) f({tabId: 9});
+        return c.receipt;
+    };
+    const result = await c.Zotero.BrowserBridge.execute(backgroundSave);
+    assert.equal(result.ok, true);
+    assert.equal(result.tab.closed, false);
+    assert.equal(result.tab.closeReason, 'tab_changed_or_activated');
+    assert.equal(c.removed, undefined);
+});
 test('challenge and unknown outcomes retain the created tab ID', async () => {
     const c=backgroundContext();c.tab.title='Just a moment...';
     let result=await c.Zotero.BrowserBridge.execute(backgroundSave);

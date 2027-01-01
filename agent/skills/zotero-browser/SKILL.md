@@ -224,6 +224,7 @@ The report under `data` replaces the single-job `data.result` with these lists:
 
 - **`completed`**: Confirmed saves.
 - **`from_resolver`**: Confirmed saves whose PDF Zotero's resolvers supplied; check each version as for a single save, then `close` its tab.
+  Leave a tab whose `tab.closeReason` is `tab_changed_or_activated` open, because the user touched it.
 - **`deferred`**: Tabs left loading, needing user action or with no translated items, and jobs never started; handle them together after the pass, using `focus` only when the user must act.
 - **`failed`**: Errors, including partial saves that need inspection before any retry.
 - **`unattempted`**: URLs not submitted because the pass stopped.

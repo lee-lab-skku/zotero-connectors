@@ -195,6 +195,7 @@ These rules decide which tabs the option closes:
 - Existing tabs (including a tab retained from an earlier open or failed save) are never automatically closed.
 - Failures, uncertain outcomes and tabs activated, pinned or navigated elsewhere during saving are retained.
 - A save whose PDF came from Zotero's resolvers keeps its tab, with `tab.closeReason: pdf_from_resolver`, because the page can still give the publisher's PDF.
+  A tab that was also activated, pinned or navigated elsewhere reports `tab_changed_or_activated` instead.
 
 Results expose `tab.createdByRequest`, and when cleanup is requested, `tab.closed` plus a `tab.closeReason` when retained.
 A cleanup failure does not invalidate a successful save; do not repeat the save to retry cleanup.
@@ -226,6 +227,7 @@ After the pass, review the combined report and handle retained tabs together, us
 - **Several items**: A page with several items is deferred with `state: needs_user_action` before any save starts.
   Save it alone with `save --tab-id ID` and `focus` the tab, so that the user picks its items in the Connector within the [job deadline](#results-and-retries).
 - **PDFs from resolvers**: Read each PDF under `from_resolver` to tell its version, and close the tab once that is settled.
+  Leave a tab whose `tab.closeReason` is `tab_changed_or_activated` open, because a person used it.
   If the publisher's version is wanted instead, restore access in the tab and download it with [`fetch --pdf`](pages.md#fetching-supplementary-files).
   Do not save the paper again, which reopens the same session or creates a second item.
 - **Partial saves**: Do not resubmit a partial save before checking its items and attachments.

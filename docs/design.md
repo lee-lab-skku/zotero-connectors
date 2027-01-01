@@ -196,6 +196,7 @@ The receipt marks each attachment that came this way, so that the reader knows w
   A failure would invite a repeat, which can create a second item.
 - **Set apart**: The tab stays open, because it can still give the publisher's PDF after a sign-in.
   A batch lists the paper under `from_resolver` rather than `completed`, so that its version is checked.
+  A tab that a person also used reports that use instead, so that a caller closing resolver tabs leaves it alone.
 
 ### Tab cleanup
 

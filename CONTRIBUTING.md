@@ -1,8 +1,24 @@
 # Contributing
 
 This guide is for people and agents who change this fork's connection between agents and the Zotero Connector.
-It covers development setup, the checks to run, and the rules that a change to the bridge, the `zotero-browser` command or its skill follows.
-Changes to the Connector that do not concern that connection are not made here; they arrive through upstream merges.
+It covers the branches, development setup, the checks to run, and the rules that a change to the bridge, the `zotero-browser` command or its skill follows.
+It applies to the development branch `feat-agent-cli`, and changes to the Connector itself start elsewhere, as [Branches](#branches) describes.
+
+## Branches
+
+The fork keeps its own work apart from the Connector's through two lasting branches:
+
+- **`feat-agent-cli`**: The development branch of the agent connection, which users build and install.
+  Changes to the connection, its documents and its skill branch from it and return to it.
+- **`main`**: Upstream's history up to a released version, with nothing of the fork's.
+  It moves forward to an upstream release when `feat-agent-cli` merges that release.
+
+A change to the Connector itself, such as a fix to its toolbar save, takes this path:
+
+1. Branch from `main` and leave the fork's files and documents out, so that the change can be offered to upstream as it is.
+1. Check it with upstream's tests, since the fork's own checks are not on that branch.
+1. Merge the branch into `feat-agent-cli` only when agents' saves need the change before upstream releases it.
+1. When a merged upstream release solves the same problem, take upstream's version and drop the fork's.
 
 ## Development setup
 
@@ -49,6 +65,6 @@ A change to the connection follows these rules:
   [Design of the agent connection](docs/design.md#reading-pages-through-the-browser) explains these limits.
 - **Saves without the CLI**: The integration check asserts that toolbar clicks keep upstream's behavior in the cases it covers.
   A change that alters what people see from the toolbar or the context menu says so in the design document.
-- **Upstream**: Upstream changes enter by merging a released upstream version, never upstream's unreleased commits.
+- **Upstream**: Upstream's own changes enter by merging a released upstream version, never upstream's unreleased commits.
   The fork changes how a save runs in `src/browserExt/saveWithoutProgressWindow.js` and `src/common/inject/pageSaving.js`, so expect conflicts there.
   Run every check after a merge.

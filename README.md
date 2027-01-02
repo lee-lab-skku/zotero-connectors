@@ -42,7 +42,7 @@ The fork's documents cover its use, its design and changing it:
 - [Design of the agent connection](docs/design.md): Why the fork reuses the Connector's save, how far the bridge reaches into the browser, and the environment agents use.
 - [zotero-browser](agent/README.md): The command's package, its skill and its tests.
 - [Connector architecture](docs/connector-architecture.md): Upstream's overview of the Connector's components and message passing.
-- [Contributing](CONTRIBUTING.md): Development setup, the checks to run and the rules for changing the connection.
+- [Contributing](CONTRIBUTING.md): The branches, development setup, the checks to run and the rules for changing the connection.
 
 ## Building
 

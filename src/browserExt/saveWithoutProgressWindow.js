@@ -117,7 +117,7 @@ Zotero.Utilities.saveWithoutProgressWindow = async function (tab, frameId, optio
 	try {
 		browser.action.setIcon({
 			tabId:tab.id,
-			path: 'images/toolbar/loading.png'
+			path: Zotero.Connector_Browser.getToolbarIconPaths('images/toolbar/loading.png')
 		});
 		browser.action.setTitle({
 			tabId:tab.id,
@@ -137,7 +137,7 @@ Zotero.Utilities.saveWithoutProgressWindow = async function (tab, frameId, optio
 		
 		browser.action.setIcon({
 			tabId: tab.id,
-			path: 'images/toolbar/tick.png'
+			path: Zotero.Connector_Browser.getToolbarIconPaths('images/toolbar/tick.png')
 		});
 		browser.action.setTitle({
 			tabId:tab.id,
@@ -159,7 +159,7 @@ Zotero.Utilities.saveWithoutProgressWindow = async function (tab, frameId, optio
 		
 		browser.action.setIcon({
 			tabId: tab.id,
-			path: "images/toolbar/cross.png"
+			path: Zotero.Connector_Browser.getToolbarIconPaths('images/toolbar/cross.png')
 		});
 		
 		browser.action.setTitle({

@@ -23,7 +23,8 @@
 	***** END LICENSE BLOCK *****
 */
 
-import { background } from '../support/utils.mjs';
+import http from 'http';
+import { background, Tab } from '../support/utils.mjs';
 
 describe('BotBypass', function() {
 	describe('isUrlWhitelisted', function() {
@@ -80,6 +81,63 @@ describe('BotBypass', function() {
 				});
 			});
 			assert.isTrue(result);
+		});
+	});
+
+	describe('passJSDetectionViaHiddenIframe', function() {
+		let server, baseURL, requests, tab;
+
+		before(async function() {
+			server = http.createServer((req, res) => {
+				if (req.url !== '/file.pdf') {
+					res.setHeader('Content-Type', 'text/html');
+					res.end('<!DOCTYPE html><title>Article</title>');
+					return;
+				}
+				requests.push(req.headers['sec-fetch-dest']);
+				if (req.headers.cookie?.includes('passed=1')) {
+					res.setHeader('Content-Type', 'application/pdf');
+					res.end('%PDF-1.4');
+					return;
+				}
+				// A check that passes by itself and then loads the PDF
+				res.setHeader('Content-Type', 'text/html');
+				res.end('<script>document.cookie = "passed=1"; location.reload();</script>');
+			});
+			await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+			baseURL = `http://127.0.0.1:${server.address().port}`;
+		});
+
+		after(function() {
+			server.closeAllConnections();
+			server.close();
+		});
+
+		beforeEach(async function() {
+			requests = [];
+			tab = new Tab();
+			await tab.init(`${baseURL}/article`);
+		});
+
+		afterEach(async function() {
+			await tab.close();
+		});
+
+		it('should load the attachment in the iframe and return its URL once a check passes', async function() {
+			// The iframe is given 5 seconds
+			this.timeout(10000);
+			const result = await background(async function(url, tabId) {
+				try {
+					return await Zotero.BotBypass.passJSDetectionViaHiddenIframe(url, await browser.tabs.get(tabId));
+				}
+				catch (e) {
+					return e.message;
+				}
+			}, `${baseURL}/file.pdf`, tab.tabId);
+
+			assert.deepEqual(requests, ['iframe', 'iframe']);
+			assert.equal(result, `${baseURL}/file.pdf`);
+			assert.equal(await tab.runInPage(() => document.querySelectorAll('iframe').length), 0);
 		});
 	});
 });

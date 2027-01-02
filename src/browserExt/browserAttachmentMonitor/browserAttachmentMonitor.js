@@ -50,6 +50,10 @@ Zotero.BrowserAttachmentMonitor = {
 		// NOTE: The monitor page is web-accessible and may be embedded by a page
 		// in the monitored tab, so messages from it must never carry data we act upon.
 		// The attachment URL is resolved exclusively by _addAttachmentDetectionListener.
+		// WARNING: Do not make this listener async. The browser-polyfill wraps async
+		// onMessage listeners such that they call sendResponse(undefined) for messages
+		// they don't handle, stealing responses from other listeners. This will be safe
+		// to change once Chromium fully supports native browser.* APIs.
 		let hasRedirected = false;
 		const messageListener = (message, sender) => {
 			if (message?.type !== 'attachment-monitor-loaded'

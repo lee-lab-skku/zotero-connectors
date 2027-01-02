@@ -24,7 +24,7 @@
 */
 
 import http from 'http';
-import { background, Tab } from '../support/utils.mjs';
+import { background, delay, Tab } from '../support/utils.mjs';
 
 describe('BotBypass', function() {
 	describe('isUrlWhitelisted', function() {
@@ -84,25 +84,34 @@ describe('BotBypass', function() {
 		});
 	});
 
-	describe('passJSDetectionViaHiddenIframe', function() {
+	describe('getting past a check', function() {
 		let server, baseURL, requests, tab;
 
 		before(async function() {
-			server = http.createServer((req, res) => {
-				if (req.url !== '/file.pdf') {
+			server = http.createServer(async (req, res) => {
+				if (!req.url.endsWith('.pdf')) {
 					res.setHeader('Content-Type', 'text/html');
 					res.end('<!DOCTYPE html><title>Article</title>');
 					return;
 				}
 				requests.push(req.headers['sec-fetch-dest']);
-				if (req.headers.cookie?.includes('passed=1')) {
+				const goesBack = req.url === '/goes-back.pdf';
+				const cookie = goesBack ? 'passedGoesBack=1' : 'passed=1';
+				if (req.headers.cookie?.includes(cookie)) {
+					// Respond after the page has gone back
+					if (goesBack) await delay(600);
 					res.setHeader('Content-Type', 'application/pdf');
 					res.end('%PDF-1.4');
 					return;
 				}
 				// A check that passes by itself and then loads the PDF
 				res.setHeader('Content-Type', 'text/html');
-				res.end('<script>document.cookie = "passed=1"; location.reload();</script>');
+				res.end(`<script>
+					document.cookie = "${cookie}";
+					// PubMed Central goes back in history shortly after reloading
+					if (${goesBack}) setTimeout(() => history.back(), 250);
+					location.reload();
+				</script>`);
 			});
 			await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 			baseURL = `http://127.0.0.1:${server.address().port}`;
@@ -123,21 +132,34 @@ describe('BotBypass', function() {
 			await tab.close();
 		});
 
-		it('should load the attachment in the iframe and return its URL once a check passes', async function() {
-			// The iframe is given 5 seconds
-			this.timeout(10000);
-			const result = await background(async function(url, tabId) {
+		async function run(method, url) {
+			return background(async function(method, url, tabId) {
 				try {
-					return await Zotero.BotBypass.passJSDetectionViaHiddenIframe(url, await browser.tabs.get(tabId));
+					return await Zotero.BotBypass[method](url, await browser.tabs.get(tabId));
 				}
 				catch (e) {
 					return e.message;
 				}
-			}, `${baseURL}/file.pdf`, tab.tabId);
+			}, method, url, tab.tabId);
+		}
+
+		it('should load the attachment in the hidden iframe and return its URL', async function() {
+			// The iframe is given 5 seconds
+			this.timeout(10000);
+			const result = await run('passJSDetectionViaHiddenIframe', `${baseURL}/file.pdf`);
 
 			assert.deepEqual(requests, ['iframe', 'iframe']);
 			assert.equal(result, `${baseURL}/file.pdf`);
 			assert.equal(await tab.runInPage(() => document.querySelectorAll('iframe').length), 0);
+		});
+
+		it('should return to the attachment when the page in the popup window goes back', async function() {
+			this.timeout(10000);
+			const result = await run('passJSDetectionViaWindowPrompt', `${baseURL}/goes-back.pdf`);
+
+			assert.equal(result, `${baseURL}/goes-back.pdf`);
+			// The check, the reload that going back cancels, and the second visit
+			assert.deepEqual(requests, ['document', 'document', 'document']);
 		});
 	});
 });

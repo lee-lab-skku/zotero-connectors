@@ -23,6 +23,12 @@
 	***** END LICENSE BLOCK *****
 */
 
+// How often a monitored tab is sent from the monitor page to the attachment. Once is not enough
+// when a page with a check goes back in history after the check has passed. PubMed Central does
+// so 250 ms after reloading, which cancels an attachment that is slower to respond and brings
+// the tab back to the monitor page. By then the site lets the tab load the attachment directly.
+const MAX_REDIRECTS = 2;
+
 Zotero.BrowserAttachmentMonitor = {
 	_downloads: new Map(),
 	_nextRuleId: 50000,
@@ -54,7 +60,7 @@ Zotero.BrowserAttachmentMonitor = {
 		// onMessage listeners such that they call sendResponse(undefined) for messages
 		// they don't handle, stealing responses from other listeners. This will be safe
 		// to change once Chromium fully supports native browser.* APIs.
-		let hasRedirected = false;
+		let redirectCount = 0;
 		const messageListener = (message, sender) => {
 			if (message?.type !== 'attachment-monitor-loaded'
 					|| sender.tab?.id !== tabId
@@ -63,9 +69,9 @@ Zotero.BrowserAttachmentMonitor = {
 			}
 			// Redirected back into browserAttachmentMonitor as a way to block attachment download
 			if (message.success) return;
-			if (!hasRedirected) {
+			if (redirectCount < MAX_REDIRECTS) {
 				browser.tabs.sendMessage(tabId, { type: 'redirect-attachment-monitor', url } );
-				hasRedirected = true;
+				redirectCount++;
 			}
 			else {
 				rejectFailed(new Error('Redirected back to browserAttachmentMonitor.html with no `success` hash param'));
